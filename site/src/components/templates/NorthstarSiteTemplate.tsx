@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { PluginSiteTemplate, SectionBand } from '@ryanhelms/ui';
+import { PluginSiteTemplate, SectionBand } from '@helms-ai/ui';
 import type { PluginSiteConfig, PluginVersionMeta } from '../../types';
 
 export interface NorthstarSiteTemplateProps {
@@ -15,7 +15,7 @@ export interface NorthstarSiteTemplateProps {
   readonly searchModalSlot?: ReactNode;
 }
 
-/** Atomic Design — Template: Composes @ryanhelms/ui PluginSiteTemplate with the live Northstar Workbench. */
+/** Atomic Design — Template: Composes @helms-ai/ui PluginSiteTemplate with the live Northstar Workbench. */
 export function NorthstarSiteTemplate({
   config,
   meta,

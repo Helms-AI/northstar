@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { Progress, StatePill, type Tone } from '@ryanhelms/ui';
+import { Progress, StatePill, type Tone } from '@helms-ai/ui';
 import type { NorthStarScorecardRow } from '../../../../lib/core/types.mts';
 
 export interface ScorecardCardProps {

@@ -1,4 +1,4 @@
-import { Tag } from '@ryanhelms/ui';
+import { Tag } from '@helms-ai/ui';
 import type { StepTier } from '../../../../lib/core/types.mts';
 
 export interface TierChipProps {

@@ -1,4 +1,4 @@
-import { Chip } from '@ryanhelms/ui';
+import { Chip } from '@helms-ai/ui';
 import { TIERS, type RoadmapStep, type StepHorizon, type StepTier } from '../../../../lib/core/types.mts';
 import type { ExplorerState, WebhookSamplePreset } from '../../state/roadmapExplorerFacade';
 import { ScorecardCard } from '../molecules/ScorecardCard';

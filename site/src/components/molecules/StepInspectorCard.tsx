@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { Button, Tag } from '@ryanhelms/ui';
+import { Button, Tag } from '@helms-ai/ui';
 import type { RoadmapStep } from '../../../../lib/core/types.mts';
 import { StatusIndicator } from '../atoms/StatusIndicator';
 import { TierChip } from '../atoms/TierChip';

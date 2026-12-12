@@ -2,6 +2,7 @@
 
 ## 2026-12-12
 
+- Updated [package setup](architecture/patterns.md) to use the `@helms-ai` scope on GitHub Packages. Other dependencies continue to install from npm. Website provisioning now uses `Helms-AI/plugin-deploy-vault`.
 - [Version 0.4.1](architecture/patterns.md) — The extension package and website now identify Helms-AI/northstar as their source repository.
 - Updated the [website configuration](architecture/patterns.md) to point to `Helms-AI/northstar` after the GitHub transfer.
 - Documented the [Northstar workbench and optional guide](architecture/patterns.md), shared Helms styles and locally served fonts.

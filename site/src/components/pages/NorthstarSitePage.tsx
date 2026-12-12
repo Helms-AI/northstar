@@ -4,7 +4,7 @@ import {
   DocsSearchModal,
   useDocsRouter,
   type DocsVirtualModule,
-} from '@ryanhelms/docs';
+} from '@helms-ai/docs';
 import { RoadmapExplorerFacade, type ExplorerState, type WebhookSamplePreset } from '../../state/roadmapExplorerFacade';
 import type { PluginSiteConfig, PluginVersionMeta } from '../../types';
 import { NorthstarWorkbench } from '../organisms/NorthstarWorkbench';

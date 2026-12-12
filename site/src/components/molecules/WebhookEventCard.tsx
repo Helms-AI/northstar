@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { StatePill, Tag, type Tone } from '@ryanhelms/ui';
+import { StatePill, Tag, type Tone } from '@helms-ai/ui';
 import type { WebhookRoutingDecision } from '../../../../lib/core/webhook-router.mts';
 
 export interface WebhookEventCardProps {
