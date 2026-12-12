@@ -2,6 +2,7 @@
 
 ## 2026-12-12
 
+- Updated [site dependency sync](architecture/patterns.md) and its workflow generator to request a repository-scoped token from Helms AI Site Sync.
 - Updated [package setup](architecture/patterns.md) to use the `@helms-ai` scope on GitHub Packages. Other dependencies continue to install from npm. Website provisioning now uses `Helms-AI/plugin-deploy-vault`.
 - [Version 0.4.1](architecture/patterns.md) — The extension package and website now identify Helms-AI/northstar as their source repository.
 - Updated the [website configuration](architecture/patterns.md) to point to `Helms-AI/northstar` after the GitHub transfer.
