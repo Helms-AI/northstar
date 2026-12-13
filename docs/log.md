@@ -2,6 +2,7 @@
 
 ## 2026-12-13
 
+- Switched the [project and site](architecture/patterns.md) to the public `plugin-full` pack from `ryanhelms/rulebook-global-hub` and regenerated the lockfile and harness instructions.
 - Version 0.5.2 fixes [inline Wiki navigation](architecture/wiki-contract.md#canonical-pages--ownership-rules) for roadmaps originally published with branch links.
 - Version 0.5.1 skips [Wiki setup](architecture/wiki-contract.md#first-wiki-page) for private repositories on GitHub Free.
 - Version 0.5.0 adds [GitHub preflight checks and project selection](reference/mcp-and-cli.md#github-preflight). Full sync can add newly created issues to the selected project.

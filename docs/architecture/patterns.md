@@ -6,8 +6,8 @@ status: stable
 tags: [architecture, typescript, gof, eip, atomic-design]
 generated:
   by: process:codex
-  at: "2026-12-12T21:03:59Z"
-stale_after: "2027-06-12T21:03:59Z"
+  at: "2026-12-13T05:56:33Z"
+stale_after: "2027-06-13T05:56:33Z"
 ---
 
 # Design Patterns & Strict TypeScript
@@ -47,6 +47,8 @@ Northstar runs **100% browser-native strict TypeScript** (`strict`, `noUnchecked
 The site uses the shared Helms design system from `@helms-ai/tokens` and `@helms-ai/ui`, followed by `@helms-ai/docs` and local styles. The workbench uses square panels, theme tokens, visible keyboard focus and reduced-motion settings. The build serves Space Grotesk, Geist and Geist Mono locally as WOFF2 files and includes their Open Font Licenses.
 
 ## Preview and verify site dependency updates
+
+Both `.rules/config.json` and `site/deploy.config.json` select the public `plugin-full` pack from [ryanhelms/rulebook-global-hub](https://github.com/ryanhelms/rulebook-global-hub). Review the commit and file hashes in `.rules/hub-lock.json` when refreshing the pack. Rulebook 0.8.0 imports `AGENTS.md` through `.claude/rules/rulebook-agent-instructions.md` so project instructions stay out of the plugin root.
 
 Use [Helms-AI/northstar](https://github.com/Helms-AI/northstar) as the repository in both `site/plugin.site.json` and `site/deploy.config.json`. The shared packages use the `@helms-ai` scope.
 
