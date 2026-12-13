@@ -14,7 +14,7 @@ import type { IncomingWebhookRequest, WebhookRoutingDecision } from '../../../li
 
 export const REFERENCE_NORTHSTAR_REGISTRY: RoadmapRegistry = {
   schema_version: 1,
-  repo: 'ryanhelms/northstar',
+  repo: 'Helms-AI/northstar',
   last_run_at: '2026-12-11T01:30:00Z',
   last_analyzed_sha: '0.1.0',
   autonomy_mode: 'full-auto',
@@ -257,7 +257,7 @@ export const WEBHOOK_SAMPLE_PRESETS: readonly WebhookSamplePreset[] = [
       deliveryId: 'sim-gollum-001',
       rawBody: '{}',
       payload: {
-        repository: { full_name: 'ryanhelms/northstar' },
+        repository: { full_name: 'Helms-AI/northstar' },
         sender: { login: 'ryanhelms', type: 'User' },
         pages: [{ page_name: 'Trajectory', title: 'Trajectory', action: 'edited' }],
       },
@@ -273,7 +273,7 @@ export const WEBHOOK_SAMPLE_PRESETS: readonly WebhookSamplePreset[] = [
       rawBody: '{}',
       payload: {
         action: 'labeled',
-        repository: { full_name: 'ryanhelms/northstar' },
+        repository: { full_name: 'Helms-AI/northstar' },
         sender: { login: 'ryanhelms', type: 'User' },
         label: { name: 'tier:very-important' },
         issue: {
@@ -294,7 +294,7 @@ export const WEBHOOK_SAMPLE_PRESETS: readonly WebhookSamplePreset[] = [
       rawBody: '{}',
       payload: {
         action: 'published',
-        repository: { full_name: 'ryanhelms/northstar' },
+        repository: { full_name: 'Helms-AI/northstar' },
         sender: { login: 'ryanhelms', type: 'User' },
         release: { tag_name: 'v0.2.0' },
       },
@@ -310,7 +310,7 @@ export const WEBHOOK_SAMPLE_PRESETS: readonly WebhookSamplePreset[] = [
       rawBody: '{}',
       payload: {
         action: 'created',
-        repository: { full_name: 'ryanhelms/northstar' },
+        repository: { full_name: 'Helms-AI/northstar' },
         sender: { login: 'ryanhelms', type: 'User' },
         issue: { number: 12, body: '<!-- roadmap-id: rm-004 -->' },
         comment: { body: '@northstar audit dependencies for Cloudflare Worker rollout' },
@@ -327,7 +327,7 @@ export const WEBHOOK_SAMPLE_PRESETS: readonly WebhookSamplePreset[] = [
       rawBody: '{}',
       payload: {
         action: 'labeled',
-        repository: { full_name: 'ryanhelms/northstar' },
+        repository: { full_name: 'Helms-AI/northstar' },
         sender: { login: 'github-actions[bot]', type: 'Bot' },
         label: { name: 'tier:critical' },
         issue: { number: 12, body: '<!-- roadmap-id: rm-004 -->' },

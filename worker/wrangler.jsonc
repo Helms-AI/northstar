@@ -24,7 +24,7 @@
     }
   ],
   "vars": {
-    "ALLOWED_REPOS": "ryanhelms/northstar,ryanhelms/agent-bus,ryanhelms/rulebook,ryanhelms/plugin-forge",
+    "ALLOWED_REPOS": "Helms-AI/northstar,Helms-AI/agent-bus,Helms-AI/rulebook,Helms-AI/plugin-forge",
     "BURST_WINDOW_MS": "300000",
     "PAUSE_DISPATCH": "false"
   }

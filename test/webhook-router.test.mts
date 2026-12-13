@@ -12,7 +12,7 @@ test('WebhookProcessor verifies Web Crypto HMAC-SHA256, deduplicates deliveries,
   const processor = new WebhookProcessor({ webhookSecret: secret });
 
   const payload = {
-    repository: { full_name: 'ryanhelms/northstar' },
+    repository: { full_name: 'Helms-AI/northstar' },
     sender: { login: 'ryanhelms', type: 'User' },
     pages: [{ page_name: 'Trajectory', title: 'Trajectory', action: 'edited' }],
   };
@@ -58,7 +58,7 @@ test('WebhookProcessor verifies Web Crypto HMAC-SHA256, deduplicates deliveries,
   // Bot-authored echo filtered by anti-loop Message Filter
   const botPayload = {
     action: 'labeled',
-    repository: { full_name: 'ryanhelms/northstar' },
+    repository: { full_name: 'Helms-AI/northstar' },
     sender: { login: 'github-actions[bot]', type: 'Bot' },
     label: { name: 'tier:critical' },
     issue: { number: 7, body: '<!-- roadmap-id: rm-001 -->' },
@@ -85,7 +85,7 @@ test('WebhookProcessor routes human pins, closed issues, @northstar commands, PR
     rawBody: '{}',
     payload: {
       action: 'labeled',
-      repository: { full_name: 'ryanhelms/northstar' },
+      repository: { full_name: 'Helms-AI/northstar' },
       sender: { login: 'ryanhelms', type: 'User' },
       label: { name: 'tier:north-star' },
       issue: { number: 9, body: '<!-- roadmap-id: rm-004 -->', labels: [{ name: 'roadmap:step' }] },
@@ -100,7 +100,7 @@ test('WebhookProcessor routes human pins, closed issues, @northstar commands, PR
     rawBody: '{}',
     payload: {
       action: 'closed',
-      repository: { full_name: 'ryanhelms/northstar' },
+      repository: { full_name: 'Helms-AI/northstar' },
       sender: { login: 'ryanhelms', type: 'User' },
       issue: { number: 9, body: '<!-- roadmap-id: rm-004 -->' },
     },
@@ -114,7 +114,7 @@ test('WebhookProcessor routes human pins, closed issues, @northstar commands, PR
     rawBody: '{}',
     payload: {
       action: 'created',
-      repository: { full_name: 'ryanhelms/northstar' },
+      repository: { full_name: 'Helms-AI/northstar' },
       sender: { login: 'ryanhelms', type: 'User' },
       issue: { number: 10, body: '<!-- roadmap-id: rm-005 -->' },
       comment: { body: '@northstar promote this to now' },
@@ -128,7 +128,7 @@ test('WebhookProcessor routes human pins, closed issues, @northstar commands, PR
     rawBody: '{}',
     payload: {
       action: 'published',
-      repository: { full_name: 'ryanhelms/northstar' },
+      repository: { full_name: 'Helms-AI/northstar' },
       sender: { login: 'ryanhelms', type: 'User' },
       release: { tag_name: 'v0.2.0' },
     },
@@ -144,7 +144,7 @@ test('WebhookProcessor routes human pins, closed issues, @northstar commands, PR
     rawBody: '{}',
     payload: {
       action: 'closed',
-      repository: { full_name: 'ryanhelms/northstar' },
+      repository: { full_name: 'Helms-AI/northstar' },
       sender: { login: 'ryanhelms', type: 'User' },
       pull_request: { number: 33, title: 'feat: add sync', merged: true },
     },
@@ -153,7 +153,7 @@ test('WebhookProcessor routes human pins, closed issues, @northstar commands, PR
   assert.equal(firstAction.target, 'debounce-aggregator');
   assert.equal(aggregator.enqueue(firstAction, 1000).readyToFlush, false);
   assert.equal(aggregator.enqueue(firstAction, 70_000).readyToFlush, true);
-  assert.equal(aggregator.flush('ryanhelms/northstar').length, 2);
+  assert.equal(aggregator.flush('Helms-AI/northstar').length, 2);
 });
 
 test('createWebhookFetchHandler handles Web-Standard Request/Response for Cloudflare Workers', async () => {
@@ -168,7 +168,7 @@ test('createWebhookFetchHandler handles Web-Standard Request/Response for Cloudf
 
   const body = JSON.stringify({
     action: 'published',
-    repository: { full_name: 'ryanhelms/northstar' },
+    repository: { full_name: 'Helms-AI/northstar' },
     sender: { login: 'ryanhelms', type: 'User' },
     release: { tag_name: 'v1.0.0' },
   });

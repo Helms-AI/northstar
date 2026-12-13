@@ -30,7 +30,7 @@ test('file navigation targets real Markdown pages without rewriting user links o
 test('Roadmap-Registry.md YAML codec and Trajectory North Star parser round-trip faithfully', () => {
   const original = {
     schema_version: 1,
-    repo: 'ryanhelms/northstar',
+    repo: 'Helms-AI/northstar',
     last_run_at: '2026-12-10T20:30:00Z',
     last_analyzed_sha: 'f00ba77',
     autonomy_mode: 'full-auto' as const,
@@ -78,7 +78,7 @@ test('Roadmap-Registry.md YAML codec and Trajectory North Star parser round-trip
   assert.equal(parsed.steps[0]?.human_pin, true);
 
   const traj = renderTrajectoryTemplate({
-    repo: 'ryanhelms/northstar',
+    repo: 'Helms-AI/northstar',
     northStars: [{ id: 'NS-1', title: 'Universal Wiki Compass', outcome: 'Same layout in every repo' }],
   });
   const parsedNs = parseTrajectoryNorthStars(traj);
@@ -112,7 +112,7 @@ test('Trajectory accepts a colon after the bold title without joining adjacent l
 test('RENDERER_REGISTRY generates Roadmap DAG, Quadrant, Ideas, Issues, Discussions, Sidebar, Log, and Hygiene checks', () => {
   const reg = {
     schema_version: 1,
-    repo: 'ryanhelms/northstar',
+    repo: 'Helms-AI/northstar',
     last_run_at: '2026-12-10T20:00:00Z',
     last_analyzed_sha: 'deadbee',
     autonomy_mode: 'full-auto' as const,
@@ -151,18 +151,18 @@ test('RENDERER_REGISTRY generates Roadmap DAG, Quadrant, Ideas, Issues, Discussi
 
   const md = renderRoadmapMarkdown(reg, undefined, { delta: { shipped: ['rm-001'] }, driftNotes: ['100% aligned'] });
   assert.match(md, /```mermaid\nflowchart LR/);
-  assert.match(md, /click rm_001 "https:\/\/github\.com\/ryanhelms\/northstar\/issues\/10"/);
+  assert.match(md, /click rm_001 "https:\/\/github\.com\/Helms-AI\/northstar\/issues\/10"/);
   assert.match(md, /```mermaid\nquadrantChart/);
   assert.match(md, /Decisions Needed From Human/);
 
   const ideas = renderIdeasMarkdown(reg, { trajectoryProposals: ['Add NS-2'] });
   assert.match(ideas, /Add NS-2/);
 
-  const issueBody = renderIssueBody(reg.steps[1]!, { repo: 'ryanhelms/northstar', stepToIssue: { 'rm-001': 10 } });
+  const issueBody = renderIssueBody(reg.steps[1]!, { repo: 'Helms-AI/northstar', stepToIssue: { 'rm-001': 10 } });
   assert.match(issueBody, /<!-- roadmap-id: rm-002 -->/);
   assert.match(issueBody, /Blocked by #10/);
 
-  const discBody = renderDiscussionBody(reg.steps[1]!, { repo: 'ryanhelms/northstar', kind: 'debate' });
+  const discBody = renderDiscussionBody(reg.steps[1]!, { repo: 'Helms-AI/northstar', kind: 'debate' });
   assert.match(discBody, /React 🚀/);
 
   const sidebar = renderSidebar('### Custom Links\n- [Home](Home)\n');

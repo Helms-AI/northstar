@@ -2,6 +2,8 @@
 
 ## 2026-12-13
 
+- Updated the webhook allowlist and roadmap examples to use the transferred Helms-AI repositories.
+
 - Updated the site deployment workflow to upload and download the verified build with GitHub Actions running on Node.js 24.
 
 - Updated the [installation guide](getting-started/installation.md) and site prompts to use `Helms-AI/marketplace`. The catalog alias remains `ryanhelms`.
