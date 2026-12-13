@@ -10,7 +10,7 @@ import { NorthstarRuntimeFacade } from '../lib/runtime/github-adapter.mts';
 
 const repo = 'acme/demo';
 const issueUrl = 'https://github.com/acme/demo/issues/42';
-type Scenario = 'ok' | 'no-scope' | 'read-only' | 'read-scope' | 'public-project' | 'wrong-owner'
+type Scenario = 'free' | 'ok' | 'no-scope' | 'read-only' | 'read-scope' | 'public-project' | 'wrong-owner'
   | 'list-failed' | 'add-failed' | 'missing-id' | 'missing-issue';
 
 // Only this executable handles GitHub requests. Any unexpected call (including
@@ -20,6 +20,8 @@ set -eu
 case "$1 $2" in
   "repo view")
     echo '{"nameWithOwner":"acme/demo","url":"https://github.com/acme/demo","defaultBranchRef":{"name":"main"},"description":"Demo","hasIssuesEnabled":true,"hasProjectsEnabled":true,"hasWikiEnabled":false,"hasDiscussionsEnabled":false,"isPrivate":true,"isArchived":false,"viewerPermission":"ADMIN"}' ;;
+  "api orgs/acme")
+    if [ "$SCENARIO" = free ]; then echo '["acme","free"]'; else echo '["acme","team"]'; fi ;;
   "api --include")
     scopes="repo, project"
     if [ "$SCENARIO" = read-scope ]; then scopes="repo, read:project"; fi
@@ -260,4 +262,25 @@ fi
   const saved = parseRegistryMarkdown(git(f.remote, 'show', `${DEFAULT_ROADMAP_REF}:Roadmap-Registry.md`));
   assert.equal(saved.steps[0]?.github.project_item_id, null);
   assert.deepEqual(f.completed, [false]);
+});
+
+test('private Free setup skips Wiki enablement and browser prompts across branch operations', (t) => {
+  const f = fixture(t, 'free');
+  const options = { repo, repoPath: f.remote, projectNumber: '7', allowPartial: true };
+  const init = f.runtime.initRepository({ ...options, enableWiki: true, openWiki: true });
+  assert.ok(init.ok && 'storage' in init && init.storage);
+  assert.equal(init.storage.wikiState, 'skipped');
+  assert.equal(init.storage.nextAction, null);
+  assert.match(init.storage.message ?? '', /GitHub Free/);
+  assert.deepEqual(init.preflight?.findings.map((entry) => entry.feature), ['discussions']);
+  const sync = f.runtime.syncAllSurfaces({ ...options, registry: f.registry, useDiscussions: false,
+    baseRevision: init.storage.canonicalSha });
+  assert.ok(sync.ok && 'storage' in sync && sync.storage);
+  assert.equal(sync.storage.projectionState, 'skipped');
+  assert.equal(sync.storage.nextAction, null);
+  assert.match(git(f.remote, 'show', DEFAULT_ROADMAP_REF + ':_Sidebar.md'), /Roadmap\.md/);
+  const rec = f.runtime.reconcileWiki(options);
+  assert.ok(rec.ok && 'storage' in rec);
+  assert.equal(rec.storage.nextAction, null);
+  assert.equal(rec.storage.projectionState, 'skipped');
 });

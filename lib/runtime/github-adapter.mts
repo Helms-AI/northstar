@@ -36,8 +36,8 @@ import {
   type ValidationResult,
   type WikiProjectionMode,
 } from '../core/types.mts';
-import { RoadmapStorageService, type CanonicalLoadResult, type StorageServiceDependencies } from './roadmap-storage.mts';
-import { checkRepository, type CheckOptions, type RepositoryFeatures, type RepositoryPreflight } from './github-readiness.mts';
+import { resolveWikiMode, RoadmapStorageService, type CanonicalLoadResult, type StorageServiceDependencies } from './roadmap-storage.mts';
+import { checkRepository, privateWikiPlanLimited, type CheckOptions, type RepositoryFeatures, type RepositoryPreflight } from './github-readiness.mts';
 import {
   NorthstarSpiClient,
   type AgentInvocationTarget,
@@ -279,6 +279,8 @@ export function detectRepo(repoPath = process.cwd(), explicitRepo: string | null
     hasIssuesEnabled: data.hasIssuesEnabled,
     hasProjectsEnabled: data.hasProjectsEnabled,
     isPrivate: data.isPrivate,
+    wikiPlanLimited: data.isPrivate && data.url.startsWith('https://github.com/') &&
+      privateWikiPlanLimited(owner, (args) => runExec('gh', args, { cwd: repoPath, allowFail: true })),
     isArchived: data.isArchived,
     viewerPermission: data.viewerPermission,
     defaultBranch: branch && typeof branch.name === 'string' ? branch.name : null,
@@ -746,9 +748,9 @@ export class NorthstarRuntimeFacade {
 
     const dryRun = Boolean(options.dryRun);
     const shouldPush = !dryRun && options.push !== false && options.pushWiki !== false;
-    const wikiMode: WikiProjectionMode = options.wikiMode ?? 'auto';
+    const wikiMode = resolveWikiMode(info, options.wikiMode);
 
-    if (wikiMode === 'off' && options.enableWiki) {
+    if (options.wikiMode === 'off' && options.enableWiki) {
       return { ok: false as const, repo: info.repo, error: 'Cannot combine --wiki off with --enable-wiki' };
     }
 
@@ -759,7 +761,7 @@ export class NorthstarRuntimeFacade {
     const bootstrapRes = this.storage.bootstrap(info, {
       ref: DEFAULT_ROADMAP_REF,
       wikiMode,
-      enableWiki: Boolean(options.enableWiki),
+      enableWiki: !info.wikiPlanLimited && Boolean(options.enableWiki),
       vision: options.vision,
       trajectory: options.trajectory,
       northStars: options.northStars,
@@ -876,8 +878,6 @@ export class NorthstarRuntimeFacade {
     const policy = resolveAutonomyPolicy(autonomyMode);
     const effectiveDryRun = Boolean(options.dryRun) || !policy.allowsWikiPush;
     const shouldPush = !effectiveDryRun && options.push !== false;
-    const wikiMode: WikiProjectionMode = options.wikiMode ?? 'auto';
-
     const val = this.core.validate(options.registry);
     if (!val.ok) {
       return { ...val, ok: false as const, error: 'Registry failed validation or hygiene check; aborting sync' };
@@ -885,6 +885,7 @@ export class NorthstarRuntimeFacade {
 
     const info = detectRepo(options.repoPath ?? process.cwd(), options.repo ?? options.registry.repo ?? null);
     if (!info.ok) return info;
+    const wikiMode = resolveWikiMode(info, options.wikiMode);
     const wikiCheck = info.hasWikiEnabled && wikiMode !== 'off' ? this.storage.probeStatus(info, { wikiMode }) : undefined;
     const preflight = preflightFor(info, { ...options, requireIssues: shouldPush }, wikiCheck);
     const blocked = setupRequired(info.repo, preflight, shouldPush);

@@ -5,9 +5,9 @@ description: Single-authority canonical storage on refs/heads/northstar-roadmap 
 status: stable
 tags: [architecture, github-wiki, trajectory, roadmap, storage]
 generated:
-  by: northstar/0.5.0
-  at: "2026-12-13T05:06:00Z"
-stale_after: "2027-06-11T05:06:00Z"
+  by: northstar/0.5.1
+  at: "2026-12-13T05:34:00Z"
+stale_after: "2027-06-11T05:34:00Z"
 ---
 
 # Universal GitHub Wiki & Storage Contract
@@ -49,6 +49,8 @@ Write one objective per line in `Trajectory.md`. A title can include a colon, as
 When a run omits its transport, `Roadmap-Log.md` shows `not recorded`. Check the [review verdict](../reference/taxonomy.md#readiness-and-review) on each step before attributing it to a swarm.
 
 ## First wiki page
+
+For private GitHub.com repositories, Northstar checks the organization plan or the authenticated personal owner's plan on each run. When GitHub confirms Free, the roadmap branch holds all pages and links. Northstar skips Wiki reads, enablement, browser prompts and projection even if the repository reports Wikis enabled. After a plan upgrade, rerun status in automatic mode to check Wiki availability. When the plan is unknown, normal Wiki checks still apply.
 
 An enabled wiki needs a first page before Northstar can publish to it. Include wiki enablement and permission to create the first page in the same question as the other setup gaps.
 

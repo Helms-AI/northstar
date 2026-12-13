@@ -43,8 +43,13 @@ import { GitRefStore, defaultGitCacheDir } from './git-ref-store.mts';
 export interface StorageRepoTarget {
   readonly repo: string;
   readonly hasWikiEnabled: boolean;
+  readonly wikiPlanLimited?: boolean;
   readonly defaultBranch: string | null;
   readonly description?: string | undefined;
+}
+
+export function resolveWikiMode(repo: StorageRepoTarget, requested: WikiProjectionMode = 'auto'): WikiProjectionMode {
+  return repo.wikiPlanLimited ? 'off' : requested;
 }
 
 export interface StorageServiceDependencies {
@@ -153,10 +158,12 @@ export class RoadmapStorageService {
   } {
     if (wikiMode === 'off') {
       return {
-        state: repoTarget.hasWikiEnabled ? 'uninitialized' : 'disabled',
+        state: 'skipped',
         defaultRef: null,
         headSha: null,
-        message: 'Wiki projection skipped (--wiki off).',
+        message: repoTarget.wikiPlanLimited
+          ? 'GitHub Free does not include private Wikis. Using the roadmap branch.'
+          : 'Wiki projection skipped (--wiki off).',
       };
     }
     if (!repoTarget.hasWikiEnabled) {
@@ -287,7 +294,7 @@ export class RoadmapStorageService {
     options: { readonly ref?: string | undefined; readonly wikiMode?: WikiProjectionMode | undefined } = {},
   ): CanonicalLoadResult {
     const ref = options.ref ?? DEFAULT_ROADMAP_REF;
-    const wikiMode = options.wikiMode ?? 'auto';
+    const wikiMode = resolveWikiMode(repoTarget, options.wikiMode);
     const { branchStore, wikiStore } = this.storesFor(repoTarget.repo);
 
     const branchSnap = branchStore.readSnapshot(ref, { onlyManagedPaths: true });
@@ -446,11 +453,11 @@ export class RoadmapStorageService {
     readonly error?: string | undefined;
   } {
     const ref = options.ref ?? DEFAULT_ROADMAP_REF;
-    const wikiMode = options.wikiMode ?? 'auto';
+    const wikiMode = resolveWikiMode(repoTarget, options.wikiMode);
     const dryRun = Boolean(options.dryRun);
     const shouldPush = !dryRun && options.push !== false;
 
-    if (wikiMode === 'off' && options.enableWiki) {
+    if (options.wikiMode === 'off' && options.enableWiki) {
       const err = 'Cannot combine --wiki off with --enable-wiki';
       return {
         ok: false,
@@ -473,7 +480,7 @@ export class RoadmapStorageService {
     // Optionally enable GitHub Wiki via REST API when explicitly requested
     let effectiveRepoTarget = repoTarget;
     let enableWikiResult: EnableWikiResult | undefined;
-    if (options.enableWiki && !repoTarget.hasWikiEnabled) {
+    if (wikiMode !== 'off' && options.enableWiki && !repoTarget.hasWikiEnabled) {
       if (dryRun || !shouldPush) {
         enableWikiResult = { ok: true, enabled: false };
       } else {
@@ -828,7 +835,7 @@ export class RoadmapStorageService {
     } = {},
   ): CanonicalLoadResult {
     const ref = options.ref ?? DEFAULT_ROADMAP_REF;
-    const wikiMode = options.wikiMode ?? 'auto';
+    const wikiMode = resolveWikiMode(repoTarget, options.wikiMode);
     if (options.importWikiEdits !== false && wikiMode !== 'off' && !options.dryRun) {
       const probe = this.probeStatus(repoTarget, { ref, wikiMode });
       if (probe.ok && probe.initialized && probe.storage.wikiState === 'ready') {
@@ -882,7 +889,7 @@ export class RoadmapStorageService {
     readonly error?: string | undefined;
   } {
     const ref = options.ref ?? DEFAULT_ROADMAP_REF;
-    const wikiMode = options.wikiMode ?? 'auto';
+    const wikiMode = resolveWikiMode(repoTarget, options.wikiMode);
     const dryRun = Boolean(options.dryRun);
     const shouldPush = !dryRun && options.push !== false;
     const { branchStore, wikiStore } = this.storesFor(repoTarget.repo);
@@ -1133,7 +1140,7 @@ export class RoadmapStorageService {
     readonly error?: string | undefined;
   } {
     const ref = options.ref ?? DEFAULT_ROADMAP_REF;
-    const wikiMode = options.wikiMode ?? 'auto';
+    const wikiMode = resolveWikiMode(repoTarget, options.wikiMode);
     const dryRun = Boolean(options.dryRun);
     const shouldPush = !dryRun && options.push !== false;
     const { branchStore, wikiStore } = this.storesFor(repoTarget.repo);

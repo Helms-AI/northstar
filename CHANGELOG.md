@@ -2,6 +2,12 @@
 
 All notable changes to `northstar` will be documented in this file.
 
+## [0.5.1] - 2026-12-13
+
+### Fixed
+
+- Northstar automatically uses the roadmap branch for private repositories on GitHub Free and skips Wiki setup prompts.
+
 ## [0.5.0] - 2026-12-13
 
 ### Added

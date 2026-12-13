@@ -5,6 +5,8 @@ description: Set up a Northstar roadmap on GitHub. Check all features, access an
 
 # Set up a repository for Northstar
 
+When status reports `storage.wikiState: "skipped"`, use the roadmap branch and omit Wiki setup from the request. This happens automatically for private repositories on a confirmed GitHub Free plan.
+
 ## Check the repository before starting
 
 1. Run `northstar_status` (CLI `node scripts/northstar.mts status`) in the target workspace. Confirm the GitHub owner, repository, default branch and authenticated account. Check the existing roadmap branch, wiki state and available harnesses.

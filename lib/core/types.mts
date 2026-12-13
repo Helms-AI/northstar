@@ -3,7 +3,7 @@
 // Zero Node.js host imports — executes identically in browsers, Workers, and Node 24+.
 
 export const SCHEMA_VERSION = 1 as const;
-export const CORE_VERSION = '0.5.0' as const;
+export const CORE_VERSION = '0.5.1' as const;
 
 export const DEFAULT_ROADMAP_BRANCH = 'northstar-roadmap' as const;
 export const DEFAULT_ROADMAP_REF = 'refs/heads/northstar-roadmap' as const;
@@ -12,7 +12,7 @@ export const STORE_MARKER_FILE = '.northstar/store.json' as const;
 export const WIKI_PROJECTION_MODES = ['auto', 'off'] as const;
 export type WikiProjectionMode = (typeof WIKI_PROJECTION_MODES)[number];
 
-export type WikiProbeState = 'disabled' | 'uninitialized' | 'ready' | 'error';
+export type WikiProbeState = 'skipped' | 'disabled' | 'uninitialized' | 'ready' | 'error';
 export type ProjectionState = 'current' | 'skipped' | 'degraded' | 'conflict' | 'unavailable';
 export type NextStorageAction = 'enable-wiki' | 'create-first-page' | 'resolve-conflict' | null;
 

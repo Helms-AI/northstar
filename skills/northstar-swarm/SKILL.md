@@ -5,6 +5,8 @@ description: Run the 4-round tri-agent (Antigravity + Claude Code + Codex) conti
 
 # Tri-Agent Continuously Evolving Roadmap Swarm (`northstar-swarm`)
 
+When status reports `storage.wikiState: "skipped"`, use the roadmap branch and omit Wiki setup from the request. This happens automatically for private repositories on a confirmed GitHub Free plan.
+
 Orchestrate **Antigravity (Gemini)**, **Claude (Claude Code)**, and **Codex** to audit shipped work, validate dependencies, brainstorm high-leverage possibilities, debate disagreements, and publish an updated visual Roadmap across GitHub Wiki, Issues, Discussions, Milestones, and Projects v2.
 
 ## Default Configuration

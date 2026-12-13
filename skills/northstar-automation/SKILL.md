@@ -5,6 +5,8 @@ description: Schedule recurring autonomous Northstar tri-agent roadmap runs via 
 
 # Recurring Autonomous Runs & Portfolio Mode (`northstar-automation`)
 
+When status reports `storage.wikiState: "skipped"`, use the roadmap branch and omit Wiki setup from the request. This happens automatically for private repositories on a confirmed GitHub Free plan.
+
 ## 1. Scheduled Antigravity Automation (`/automation`)
 
 Before scheduling, run `northstar_status` for each repository. Ask about all missing GitHub features, project choices, access and any first wiki page in one question. Recheck after approved changes. If Projects access fails, mark project availability as unknown. Record the approved destinations for each repository separately.

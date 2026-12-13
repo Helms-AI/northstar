@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkRepository, type RepositoryFeatures, type LinkedProject, type ProbeResult, type GitHubProbe } from '../lib/runtime/github-readiness.mts';
+import { checkRepository, privateWikiPlanLimited, type RepositoryFeatures, type LinkedProject, type ProbeResult, type GitHubProbe } from '../lib/runtime/github-readiness.mts';
 
 const repo: RepositoryFeatures = {
   repo: 'acme/demo', owner: 'acme', name: 'demo', defaultBranch: 'main',
@@ -58,5 +58,21 @@ test('an enabled wiki still needs a first page and pending human changes need re
   assert.equal(initial.canProceed, false);
   for (const problem of [{ pendingImport: true }, { conflicts: true }, { wikiState: 'error' }] as const) {
     assert.equal(checkRepository(repo, { ...problem, allowPartial: true }, single).canProceed, false);
+  }
+});
+
+test('only a confirmed Free plan belonging to the private repository owner skips Wiki setup', () => {
+  for (const stdout of ['["other","free"]', '["acme","team"]', '["acme",null]', '{}', 'invalid']) {
+    assert.equal(privateWikiPlanLimited('acme', () => ({ ...ok, stdout })), false);
+  }
+  assert.equal(privateWikiPlanLimited('acme', () => unavailable), false);
+  assert.equal(privateWikiPlanLimited('acme', (args) =>
+    args[1] === 'user' ? { ...ok, stdout: '["ACME","free"]' } : unavailable), true);
+  for (const hasWikiEnabled of [false, true]) {
+    const target = { ...repo, hasWikiEnabled, wikiPlanLimited: true };
+    const result = checkRepository(target, { wikiState: 'uninitialized' }, single);
+    assert.equal(result.ready, true);
+    assert.equal(result.prompt, null);
+    assert.equal(checkRepository({ ...target, wikiPlanLimited: false }, { wikiState: 'uninitialized' }, single).ready, false);
   }
 });

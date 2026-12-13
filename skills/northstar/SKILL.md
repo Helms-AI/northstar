@@ -5,6 +5,8 @@ description: Autonomous tri-agent (Antigravity, Claude Code, Codex) roadmap and 
 
 # Northstar — Autonomous Tri-Agent Roadmap & Trajectory System
 
+When status reports `storage.wikiState: "skipped"`, use the roadmap branch and omit Wiki setup from the request. This happens automatically for private repositories on a confirmed GitHub Free plan.
+
 Northstar turns every repository's GitHub Wiki, Issues, Discussions, Milestones, and Projects v2 into a continuously evolving, Mermaid-visualized engineering compass driven by three distinct agent perspectives: **Antigravity (Gemini)**, **Claude (Claude Code)**, and **Codex**.
 
 ## Check GitHub before starting

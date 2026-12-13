@@ -296,6 +296,7 @@ export function resolveStorageNextAction(options: {
   readonly conflicts: readonly ReconcileConflictEntry[];
 }): NextStorageAction {
   if (options.conflicts.length > 0) return 'resolve-conflict';
+  if (options.wikiState === 'skipped') return null;
   if (!options.hasWikiEnabled || options.wikiState === 'disabled') return 'enable-wiki';
   if (options.wikiState === 'uninitialized') return 'create-first-page';
   return null;

@@ -5,9 +5,9 @@ description: Complete reference for Northstar MCP server tools, subscribable res
 status: stable
 tags: [reference, mcp, cli, tools]
 generated:
-  by: northstar/0.5.0
-  at: "2026-12-13T05:06:00Z"
-stale_after: "2027-06-11T05:06:00Z"
+  by: northstar/0.5.1
+  at: "2026-12-13T05:34:00Z"
+stale_after: "2027-06-11T05:34:00Z"
 ---
 
 # MCP Tools & CLI Reference
@@ -61,6 +61,8 @@ node scripts/northstar.mts sync --file Roadmap-Registry.md --project auto --dry-
 ```
 
 On a live full sync, Northstar can add both existing and newly created roadmap issues. Check each project result and the overall `ok` field. If GitHub adds an item but the registry update fails, verify the existing item before retrying.
+
+Private GitHub.com repositories on a confirmed Free plan automatically use branch storage. Status shows `repo.wikiPlanLimited: true`, `storage.wikiState: "skipped"` and no Wiki action. Leave Wiki setup out of the request. Automatic mode checks the plan again on the next run.
 
 For branch-only storage choose `--wiki off` or MCP `wiki: "off"`. Status still reports repository features when you skip a destination. See [first wiki page](../architecture/wiki-contract.md#first-wiki-page) for the separate enablement and first-page decisions.
 

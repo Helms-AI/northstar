@@ -8,6 +8,7 @@ export interface RepositoryFeatures {
   readonly viewerPermission: string;
   readonly isArchived: boolean;
   readonly isPrivate: boolean;
+  readonly wikiPlanLimited?: boolean;
   readonly hasIssuesEnabled: boolean;
   readonly hasProjectsEnabled: boolean;
   readonly hasWikiEnabled: boolean;
@@ -29,6 +30,20 @@ export interface ProbeResult {
   readonly stderr: string;
 }
 export type GitHubProbe = (args: readonly string[]) => ProbeResult;
+
+/** Only a plan returned for the actual repository owner can suppress Wiki checks. */
+export function privateWikiPlanLimited(owner: string, probe: GitHubProbe): boolean {
+  const fields = ['--jq', '[.login, .plan.name]'];
+  const org = probe(['api', 'orgs/' + owner, ...fields]);
+  // The authenticated user endpoint includes the personal plan for self-owned repos.
+  const result = org.ok ? org : probe(['api', 'user', ...fields]);
+  if (!result.ok) return false;
+  let account: unknown;
+  try { account = JSON.parse(result.stdout); } catch { return false; }
+  return Array.isArray(account) && account.length === 2 &&
+    typeof account[0] === 'string' && account[0].toLowerCase() === owner.toLowerCase() &&
+    account[1] === 'free';
+}
 
 export type ProjectAccess = 'available' | 'read-only' | 'scope-required' | 'unavailable' | 'disabled';
 export interface ProjectDiscovery {
@@ -140,8 +155,9 @@ export function checkRepository(repo: RepositoryFeatures, options: CheckOptions,
   if (!repo.defaultBranch) add('repository', 'Create the initial commit on the default branch', true);
   if (!['ADMIN', 'MAINTAIN', 'WRITE'].includes(repo.viewerPermission)) add('repository', 'Confirm repository write access', true);
   if (!repo.hasIssuesEnabled) add('issues', 'Enable Issues for tasks, labels and milestones', options.requireIssues === true);
-  if (!repo.hasWikiEnabled && options.wikiMode !== 'off' && !options.enableWiki) add('wiki', 'Enable Wiki and initialize its first page if supported');
-  if (repo.hasWikiEnabled && options.wikiMode !== 'off') {
+  const checkWiki = !repo.wikiPlanLimited && options.wikiMode !== 'off';
+  if (!repo.hasWikiEnabled && checkWiki && !options.enableWiki) add('wiki', 'Enable Wiki and initialize its first page if supported');
+  if (repo.hasWikiEnabled && checkWiki) {
     if (options.wikiState === 'uninitialized') add('wiki', 'Create the first Wiki page with the repository owner’s approval');
     if (options.wikiState === 'error') add('wiki', 'Check Wiki access or explicitly choose branch-only planning', true);
     if (options.pendingImport) add('wiki', 'Reconcile the pending Wiki trajectory edit and harvest the new revision before planning', true);
