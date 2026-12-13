@@ -2,6 +2,8 @@
 
 ## 2026-12-13
 
+- Added [contributor checks](getting-started/installation.md#contributor-checks) for staged metadata and a read-only Plugin Forge workflow for baseline drift.
+
 - Version 0.5.6 limits [audit and dead letter history](architecture/patterns.md) while keeping all current review rejections available for publication checks. Updated the [extension installation example](architecture/agent-bus-extension.md).
 
 - Version 0.5.5 verifies [swarm execution](architecture/tri-agent-swarm.md), checks evidence before [publishing a review](reference/mcp-and-cli.md#verified-review) and updates the [extension installation example](architecture/agent-bus-extension.md).

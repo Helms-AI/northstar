@@ -98,10 +98,14 @@
       "command": "node scripts/northstar.mts extension"
     },
     {
-      "title": "Run strict typechecks, Node 24 tests, and Atomic Design site verification",
-      "harnessPrompt": "Check the TypeScript types, run the project tests and verify the site tests in order.",
-      "command": "npm run typecheck && npm test && npm run site:test",
+      "title": "Check staged metadata, types, Node 24 tests and the site",
+      "harnessPrompt": "Check staged release and Forge metadata, then verify the TypeScript types, run the project tests and verify the site tests in order.",
+      "command": "node scripts/check-lifecycle.mts && npm run typecheck && npm test && npm run site:test",
       "steps": [
+        {
+          "harnessPrompt": "Check staged release and Forge metadata.",
+          "command": "node scripts/check-lifecycle.mts"
+        },
         {
           "harnessPrompt": "Check Northstar’s TypeScript types.",
           "command": "npm run typecheck"
