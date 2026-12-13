@@ -1,3 +1,4 @@
+import { checkPayload } from '../../lib/core/repository-isolation.mts';
 // GoF Strategy & EIP Recipient List outbound channel adapters for the
 // Cloudflare Webhook Router Worker. Zero Node.js imports.
 
@@ -153,6 +154,7 @@ export class RecipientListDispatcher {
     payload: OutboundDispatchPayload,
     fetchImpl: typeof fetch = fetch,
   ): Promise<OutboundDispatchResult[]> {
+    checkPayload(payload.repo, payload);
     const results: OutboundDispatchResult[] = [];
     for (const strategy of this.#strategies) {
       if (!strategy.canHandle(payload)) continue;

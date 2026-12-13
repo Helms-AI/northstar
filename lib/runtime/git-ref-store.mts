@@ -1,3 +1,6 @@
+import { workspaceRepo } from './workspace.mts';
+import { createHash } from 'node:crypto';
+import { checkPayload, repositoryKey, requireIsolation } from '../core/repository-isolation.mts';
 // Zero-working-tree Git plumbing EIP Channel Adapter (GoF Strategy).
 // Operates on isolated bare cache directories using Git plumbing (ls-remote, fetch,
 // ls-tree, cat-file, hash-object, update-index, write-tree, commit-tree, CAS push).
@@ -32,7 +35,7 @@ function runGit(
   } = {},
 ): GitExecResult {
   try {
-    const out = execFileSync('git', [...args], {
+    const out = execFileSync('git', ['-c', 'http.followRedirects=false', ...args], {
       cwd: options.cwd,
       env: options.env,
       input: options.input,
@@ -99,7 +102,7 @@ export interface GitCommitResult {
 }
 
 export function defaultGitCacheDir(repo: string, kind: 'branch' | 'wiki', cacheRoot = os.tmpdir()): string {
-  const slug = repo.replace(/[^A-Za-z0-9._-]/g, '__');
+  const slug = createHash('sha256').update(repositoryKey(repo)).digest('hex');
   return path.join(cacheRoot, `northstar-git-${slug}-${kind}.git`);
 }
 
@@ -119,14 +122,31 @@ export class GitRefStore {
   readonly remoteUrl: string;
   readonly cacheDir: string;
 
-  constructor(options: { readonly remoteUrl: string; readonly cacheDir: string }) {
+  readonly #repo: string | undefined;
+
+  constructor(options: { readonly repo?: string; readonly remoteUrl: string; readonly cacheDir: string }) {
+    this.#repo = options.repo;
     this.remoteUrl = options.remoteUrl;
     this.cacheDir = options.cacheDir;
   }
 
+  private verifyRemote(env: NodeJS.ProcessEnv): void {
+    if (!this.#repo || path.isAbsolute(this.remoteUrl)) return;
+    const repo = workspaceRepo(process.cwd(), this.#repo);
+    const base = 'https://github.com/' + repo;
+    requireIsolation([base + '.git', base + '.wiki.git'].includes(this.remoteUrl.toLowerCase()));
+    for (const flags of [[], ['--push']]) {
+      const resolved = runGit(['-c', 'remote.ns-isolation.url=' + this.remoteUrl,
+        'remote', 'get-url', ...flags, '--all', 'ns-isolation'], { env, allowFail: true });
+      requireIsolation(resolved.ok && resolved.stdout === this.remoteUrl);
+    }
+  }
+
   private ensureBareCache(): void {
+    fs.mkdirSync(this.cacheDir, { recursive: true, mode: 0o700 });
+    const stat = fs.lstatSync(this.cacheDir);
+    requireIsolation(stat.isDirectory() && (!process.getuid || (stat.uid === process.getuid() && (stat.mode & 0o077) === 0)));
     if (!fs.existsSync(path.join(this.cacheDir, 'HEAD'))) {
-      fs.mkdirSync(this.cacheDir, { recursive: true });
       runGit(['init', '--bare', '--quiet', this.cacheDir]);
     }
   }
@@ -142,6 +162,7 @@ export class GitRefStore {
 
   /** Cheap read-only ls-remote probe discovering default HEAD symref and optional target ref SHA. */
   probe(targetRef?: string | null): GitProbeResult {
+    this.verifyRemote(process.env);
     const args = ['ls-remote', '--symref', this.remoteUrl, 'HEAD'];
     if (targetRef && targetRef !== 'HEAD') {
       args.push(targetRef);
@@ -216,6 +237,7 @@ export class GitRefStore {
     }
 
     this.ensureBareCache();
+    this.verifyRemote(this.gitEnv());
     const localTrackingRef = 'refs/northstar/fetched';
     const fetchRes = runGit(['fetch', '--no-tags', '--quiet', this.remoteUrl, `+${resolvedRef}:${localTrackingRef}`], {
       env: this.gitEnv(),
@@ -239,6 +261,7 @@ export class GitRefStore {
 
     const revision = revRes.stdout;
     const pages = this.readTreePages(revision, options.onlyManagedPaths !== false);
+    if (this.#repo) checkPayload(this.#repo, pages);
     return { ok: true, exists: true, ref: resolvedRef, revision, pages };
   }
 
@@ -355,7 +378,13 @@ export class GitRefStore {
     readonly trailers?: Readonly<Record<string, string | null | undefined>> | undefined;
     readonly push: boolean;
   }): GitCommitResult {
+    if (this.#repo) {
+      requireIsolation(Object.keys(options.pages).every(isManagedStoragePath));
+      checkPayload(this.#repo, options);
+    }
     this.ensureBareCache();
+
+    this.verifyRemote(this.gitEnv());
 
     // Ensure expectedSha is locally present in our bare cache if provided
     if (options.expectedSha) {
@@ -397,6 +426,7 @@ export class GitRefStore {
     });
 
     try {
+      if (this.#repo) checkPayload(this.#repo, [authorName, authorEmail, plumbingEnv.GIT_COMMITTER_NAME, plumbingEnv.GIT_COMMITTER_EMAIL]);
       if (options.expectedSha && options.preserveExistingUnmanaged !== false) {
         runGit(['read-tree', options.expectedSha], { env: plumbingEnv });
       }
@@ -473,6 +503,7 @@ export class GitRefStore {
       if (leaseArg) pushArgs.push(leaseArg);
       pushArgs.push(this.remoteUrl, `${commitOid}:${options.ref}`);
 
+      this.verifyRemote(this.gitEnv());
       const pushRes = runGit(pushArgs, { env: this.gitEnv(), allowFail: true });
       if (pushRes.ok) {
         return {

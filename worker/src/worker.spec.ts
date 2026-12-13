@@ -52,7 +52,7 @@ function createMockEnv(overrides: Partial<HandlerEnv> = {}): HandlerEnv {
   };
 
   return {
-    ALLOWED_REPOS: 'ryanhelms/northstar,ryanhelms/agent-bus',
+    ALLOWED_REPOS: 'acme/widget,beta/widget',
     BURST_WINDOW_MS: '300000',
     PAUSE_DISPATCH: 'false',
     GITHUB_WEBHOOK_SECRET: 'gh-test-secret',
@@ -79,8 +79,8 @@ describe('Northstar Cloudflare Webhook Router Worker', () => {
   it('fails closed (503) when GITHUB_WEBHOOK_SECRET is missing and rejects bad signatures (401) & unapproved repos (403)', async () => {
     const payload = JSON.stringify({
       action: 'published',
-      repository: { full_name: 'ryanhelms/northstar' },
-      sender: { login: 'ryanhelms', type: 'User' },
+      repository: { full_name: 'acme/widget' },
+      sender: { login: 'fixture-user', type: 'User' },
       release: { tag_name: 'v0.2.0' },
     });
 
@@ -122,8 +122,8 @@ describe('Northstar Cloudflare Webhook Router Worker', () => {
     const env = createMockEnv();
     const payload = JSON.stringify({
       action: 'published',
-      repository: { full_name: 'ryanhelms/northstar' },
-      sender: { login: 'ryanhelms', type: 'User' },
+      repository: { full_name: 'acme/widget' },
+      sender: { login: 'fixture-user', type: 'User' },
       release: { tag_name: 'v0.2.0' },
     });
     const sig = await signGitHubSignature256(payload, 'gh-test-secret');
@@ -162,7 +162,7 @@ describe('Northstar Cloudflare Webhook Router Worker', () => {
     expect(retryJson.duplicate).toBe(true);
 
     // Verified agent-bus WebhookExtension delivery
-    const busBody = JSON.stringify({ repo: 'ryanhelms/northstar', room: 'roadmap-northstar', kind: 'post' });
+    const busBody = JSON.stringify({ repo: 'acme/widget', room: 'roadmap-acme_widget', kind: 'post' });
     const ts = String(Math.floor(Date.now() / 1000));
     const busSig = await signAgentBusWebhookSignature(busBody, ts, 'bus-test-secret');
     const busRes = await handleWorkerFetch(
@@ -182,7 +182,7 @@ describe('Northstar Cloudflare Webhook Router Worker', () => {
 
     // Authenticated status endpoint reports DO counters
     const statusRes = await handleWorkerFetch(
-      new Request('https://webhook.northstar.helms.ai/status/ryanhelms/northstar', {
+      new Request('https://webhook.northstar.helms.ai/status/acme/widget', {
         headers: { authorization: 'Bearer admin-token-xyz' },
       }),
       env,
@@ -193,9 +193,23 @@ describe('Northstar Cloudflare Webhook Router Worker', () => {
     expect(statusJson.status.agentBusEventCount).toBe(1);
   });
 
+  it('rejects signed messages with missing or mixed repository routing', async () => {
+    const env = createMockEnv({ ALLOWED_REPOS: 'acme/widget,beta/widget' });
+    for (const message of [{}, { repo: 'acme/widget', room: 'roadmap-beta_widget' },
+      { repo: 'beta/widget', dispatches: [{ repo: 'acme/widget' }] }]) {
+      const body = JSON.stringify(message);
+      const ts = String(Math.floor(Date.now() / 1000));
+      const signature = await signAgentBusWebhookSignature(body, ts, 'bus-test-secret');
+      const result = await handleWorkerFetch(new Request('https://example.com/webhooks/agent-bus', {
+        method: 'POST', headers: { 'x-agent-bus-timestamp': ts, 'x-agent-bus-signature-256': signature }, body,
+      }), env);
+      expect(result.status).toBe(403);
+    }
+  });
+
   it('supports /webhooks/agent-messaging with X-Agent-Messaging-* headers and injected SPI verifier', async () => {
     const env = createMockEnv();
-    const msgBody = JSON.stringify({ repo: 'ryanhelms/northstar', room: 'roadmap-northstar', kind: 'message.received' });
+    const msgBody = JSON.stringify({ repo: 'acme/widget', room: 'roadmap-acme_widget', kind: 'message.received' });
     const res = await handleWorkerFetch(
       new Request('https://webhook.northstar.helms.ai/webhooks/agent-messaging', {
         method: 'POST',
@@ -241,7 +255,7 @@ describe('Northstar Cloudflare Webhook Router Worker', () => {
 
     const results = await dispatcher.fanOut(
       {
-        repo: 'ryanhelms/northstar',
+        repo: 'acme/widget',
         deliveryId: 'del-fanout-1',
         ruleMatched: 'release-published-horizon-swarm',
         dispatches: [
@@ -249,7 +263,7 @@ describe('Northstar Cloudflare Webhook Router Worker', () => {
             target: 'tri-agent-swarm',
             priority: 'immediate',
             autonomyMode: 'full-auto',
-            repo: 'ryanhelms/northstar',
+            repo: 'acme/widget',
             reason: 'Release published',
           },
         ],

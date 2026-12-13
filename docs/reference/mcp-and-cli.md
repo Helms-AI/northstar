@@ -5,14 +5,22 @@ description: Complete reference for Northstar MCP server tools, subscribable res
 status: stable
 tags: [reference, mcp, cli, tools]
 generated:
-  by: northstar/0.5.2
-  at: "2026-12-13T05:46:00Z"
-stale_after: "2027-06-11T05:46:00Z"
+  by: northstar/0.5.3
+  at: "2026-12-13T06:16:00Z"
+stale_after: "2027-06-11T06:16:00Z"
 ---
 
 # MCP Tools & CLI Reference
 
 All tools run via the zero-dependency strict TypeScript MCP stdio server (`node scripts/northstar.mts mcp`) or directly via the CLI (`node scripts/northstar.mts <command>`).
+
+## Repository isolation
+
+Start the CLI, MCP server and extension in the checkout you intend to operate on. Use a GitHub.com HTTPS or SSH `origin` with matching fetch and push identities. The GitHub CLI must authenticate and resolve that same repository. An explicit repository or path can confirm the checkout but cannot switch it. Restart persistent processes when switching repositories.
+
+Keep inputs and output directories in the checkout. Symlinks, hard-linked files and nested repositories are blocked. Supply the exact repository slug in every registry. Sync requires each existing issue backlink to match a roadmap marker in the issue lookup. If an issue falls outside the 150 results, sync stops.
+
+Checks also apply to previews and partial setup. They catch structured identities, recognizable GitHub links, local paths and qualified issue references. Plain prose without provenance can still come from elsewhere. Keep sessions separate and review the full content before publishing.
 
 ## MCP Tools (`northstar_*`)
 

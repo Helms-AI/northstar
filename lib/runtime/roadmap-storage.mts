@@ -1,3 +1,5 @@
+import { workspaceRepo } from './workspace.mts';
+import { checkPayload, repositoryKey, requireIsolation } from '../core/repository-isolation.mts';
 // RoadmapStorageService (GoF Facade over GitRefStore + pure core storage reconciler).
 // Enforces the Single-Authority Consensus Model:
 //   - `refs/heads/northstar-roadmap` is always the canonical SSOT (bootstraps zero-click on day 0).
@@ -93,6 +95,7 @@ function scanFailureMessage(scan: PayloadScanResult, findingMessage: string): st
 }
 
 function defaultEnableWikiViaGh(repo: string): EnableWikiResult {
+  workspaceRepo(process.cwd(), repo);
   try {
     execFileSync('gh', ['api', '-X', 'PATCH', `repos/${repo}`, '-F', 'has_wiki=true', '--jq', '.has_wiki'], {
       encoding: 'utf8',
@@ -138,12 +141,15 @@ export class RoadmapStorageService {
   }
 
   private storesFor(repo: string): { readonly branchStore: GitRefStore; readonly wikiStore: GitRefStore } {
+    repositoryKey(repo);
     return {
       branchStore: new GitRefStore({
+        repo,
         remoteUrl: this.#branchRemoteUrl(repo),
         cacheDir: defaultGitCacheDir(repo, 'branch', this.#cacheRoot),
       }),
       wikiStore: new GitRefStore({
+        repo,
         remoteUrl: this.#wikiRemoteUrl(repo),
         cacheDir: defaultGitCacheDir(repo, 'wiki', this.#cacheRoot),
       }),
@@ -294,6 +300,8 @@ export class RoadmapStorageService {
     options: { readonly ref?: string | undefined; readonly wikiMode?: WikiProjectionMode | undefined } = {},
   ): CanonicalLoadResult {
     const ref = options.ref ?? DEFAULT_ROADMAP_REF;
+    requireIsolation(ref === DEFAULT_ROADMAP_REF);
+    checkPayload(repoTarget.repo, options);
     const wikiMode = resolveWikiMode(repoTarget, options.wikiMode);
     const { branchStore, wikiStore } = this.storesFor(repoTarget.repo);
 
@@ -388,6 +396,7 @@ export class RoadmapStorageService {
         registryParseError = e instanceof Error ? e.message : String(e);
       }
     }
+    if (registry) checkPayload(repoTarget.repo, registry);
     const trajectory = pages[STANDARD_WIKI_FILES.trajectory] ?? null;
     if (registry && trajectory) {
       const parsedNs = parseTrajectoryNorthStars(trajectory);
@@ -453,6 +462,8 @@ export class RoadmapStorageService {
     readonly error?: string | undefined;
   } {
     const ref = options.ref ?? DEFAULT_ROADMAP_REF;
+    requireIsolation(ref === DEFAULT_ROADMAP_REF);
+    checkPayload(repoTarget.repo, options);
     const wikiMode = resolveWikiMode(repoTarget, options.wikiMode);
     const dryRun = Boolean(options.dryRun);
     const shouldPush = !dryRun && options.push !== false;
@@ -625,6 +636,7 @@ export class RoadmapStorageService {
       if (rawLegacyReg) {
         try {
           const parsed = parseRegistryMarkdown(rawLegacyReg);
+          checkPayload(repoTarget.repo, parsed);
           const val = validateRegistry(parsed);
           if (!val.ok) {
             const err = `Legacy Wiki Roadmap-Registry.md failed validation: ${val.errors.join('; ')}`;
@@ -706,6 +718,7 @@ export class RoadmapStorageService {
       [STANDARD_WIKI_FILES.trajectory]: trajectoryContent,
       [STORE_MARKER_FILE]: serializeStoreMarker(effectiveRepoTarget.repo),
     };
+    checkPayload(repoTarget.repo, filesToCommit);
     const scan = this.#dlpSanitizer.scanPayloadMap(filesToCommit);
     if (!scan.ok) {
       const err = scanFailureMessage(scan, 'Public hygiene check failed before canonical branch creation');
@@ -835,6 +848,8 @@ export class RoadmapStorageService {
     } = {},
   ): CanonicalLoadResult {
     const ref = options.ref ?? DEFAULT_ROADMAP_REF;
+    requireIsolation(ref === DEFAULT_ROADMAP_REF);
+    checkPayload(repoTarget.repo, options);
     const wikiMode = resolveWikiMode(repoTarget, options.wikiMode);
     if (options.importWikiEdits !== false && wikiMode !== 'off' && !options.dryRun) {
       const probe = this.probeStatus(repoTarget, { ref, wikiMode });
@@ -889,6 +904,8 @@ export class RoadmapStorageService {
     readonly error?: string | undefined;
   } {
     const ref = options.ref ?? DEFAULT_ROADMAP_REF;
+    requireIsolation(ref === DEFAULT_ROADMAP_REF);
+    checkPayload(repoTarget.repo, options);
     const wikiMode = resolveWikiMode(repoTarget, options.wikiMode);
     const dryRun = Boolean(options.dryRun);
     const shouldPush = !dryRun && options.push !== false;
@@ -965,6 +982,7 @@ export class RoadmapStorageService {
         nextPages[STANDARD_WIKI_FILES.trajectory] = snap.pages[STANDARD_WIKI_FILES.trajectory]!;
       }
 
+      checkPayload(repoTarget.repo, nextPages);
       const scan = this.#dlpSanitizer.scanPayloadMap(nextPages);
       if (!scan.ok) {
         const err = scanFailureMessage(scan, 'Secret or personal-path leak detected; aborting canonical write');
@@ -1140,6 +1158,8 @@ export class RoadmapStorageService {
     readonly error?: string | undefined;
   } {
     const ref = options.ref ?? DEFAULT_ROADMAP_REF;
+    requireIsolation(ref === DEFAULT_ROADMAP_REF);
+    checkPayload(repoTarget.repo, options);
     const wikiMode = resolveWikiMode(repoTarget, options.wikiMode);
     const dryRun = Boolean(options.dryRun);
     const shouldPush = !dryRun && options.push !== false;
@@ -1236,6 +1256,8 @@ export class RoadmapStorageService {
       }
 
       const baselinePages = this.resolveBaselinePages(branchStore, branchSnap.revision, wikiStore, wikiSnap.revision);
+      const marker = parseStoreMarker(branchSnap.pages[STORE_MARKER_FILE]);
+      requireIsolation(!!marker && repositoryKey(marker.repo) === repositoryKey(repoTarget.repo));
       const wikiTraj = wikiSnap.pages[STANDARD_WIKI_FILES.trajectory];
       const trajectoryValid =
         wikiTraj === undefined ? true : this.#dlpSanitizer.scanPayloadMap({ [STANDARD_WIKI_FILES.trajectory]: wikiTraj }).ok;
@@ -1348,6 +1370,7 @@ export class RoadmapStorageService {
         };
       }
 
+      checkPayload(repoTarget.repo, plan.publishFiles);
       const scan = this.#dlpSanitizer.scanPayloadMap(plan.publishFiles);
       if (!scan.ok) {
         const err = scanFailureMessage(scan, 'Public hygiene check failed before Wiki projection');

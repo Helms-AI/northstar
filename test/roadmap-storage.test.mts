@@ -561,3 +561,22 @@ test('webhook router routes first-page gollum Home save to reconcile-wiki and MC
   assert.ok(tools.includes('northstar_reconcile'));
   assert.equal(tools.length, 11);
 });
+
+test('foreign Wiki edits and outgoing branch metadata stop before either remote changes', () => {
+  const fx = createFixture({ initWikiRemote: true });
+  try {
+    const boot = fx.service.bootstrap(fx.repoTarget, {
+      renderInitialBundle: () => fx.core.renderWikiBundle(createEmptyRegistry(fx.repoTarget.repo)),
+    });
+    assert.ok(boot.ok && boot.storage.canonicalSha);
+    const wikiRef = 'refs/heads/master';
+    const edited = pushFileToRemote(fx.wikiRemote, wikiRef, 'Trajectory.md',
+      '[private](https://github.com/other/demo/wiki/Plan)', 'Test edit');
+    assert.throws(() => fx.service.reconcile(fx.repoTarget), /Repository isolation/);
+    assert.throws(() => fx.service.saveCanonical(fx.repoTarget, {
+      files: { 'Roadmap.md': 'clean' }, commitMessage: 'see other/demo#42', wikiMode: 'off',
+    }), /Repository isolation/);
+    assert.equal(git(['rev-parse', DEFAULT_ROADMAP_REF], fx.mainRemote), boot.storage.canonicalSha);
+    assert.equal(git(['rev-parse', wikiRef], fx.wikiRemote), edited);
+  } finally { fx.cleanup(); }
+});

@@ -1,3 +1,5 @@
+import { checkPayload } from '../core/repository-isolation.mts';
+import { workspaceRepo, workspacePath } from './workspace.mts';
 // Harness SPI v0.2 `context-provider@1` Provider Implementation & Registration Helper for Northstar.
 // Contributes token-budgeted, DLP-scanned workspace Trajectory & Roadmap context on SessionStart
 // without network calls or secret leaks.
@@ -159,7 +161,16 @@ export function collectNorthstarContext(
   const repoRoot = params.repoRoot ? path.resolve(params.repoRoot) : process.cwd();
   if (!fs.existsSync(repoRoot)) return { items: [] };
 
-  const { trajectory, registryRaw } = loadLocalNorthstarPages(repoRoot);
+  let pages: ReturnType<typeof loadLocalNorthstarPages>;
+  try {
+    const repo = workspaceRepo(repoRoot);
+    workspacePath(STANDARD_WIKI_FILES.trajectory, repoRoot);
+    workspacePath(STANDARD_WIKI_FILES.registry, repoRoot);
+    pages = loadLocalNorthstarPages(repoRoot);
+    checkPayload(repo, pages);
+    if (pages.registryRaw) checkPayload(repo, parseRegistryMarkdown(pages.registryRaw));
+  } catch { return { items: [] }; }
+  const { trajectory, registryRaw } = pages;
   const candidates: Array<{ readonly id: string; readonly priority: number; readonly markdown: string }> = [];
 
   if (trajectory) {

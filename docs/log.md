@@ -2,6 +2,8 @@
 
 ## 2026-12-13
 
+- Version 0.5.3 enforces [repository isolation](reference/mcp-and-cli.md#repository-isolation) and scopes [messages and queues](architecture/agent-bus-extension.md) to one checkout.
+
 - Switched the [project and site](architecture/patterns.md) to the public `plugin-full` pack from `ryanhelms/rulebook-global-hub` and regenerated the lockfile and harness instructions.
 - Version 0.5.2 fixes [inline Wiki navigation](architecture/wiki-contract.md#canonical-pages--ownership-rules) for roadmaps originally published with branch links.
 - Version 0.5.1 skips [Wiki setup](architecture/wiki-contract.md#first-wiki-page) for private repositories on GitHub Free.

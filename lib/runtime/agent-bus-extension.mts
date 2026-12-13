@@ -1,3 +1,5 @@
+import { checkPayload, repositoryRoom, requireIsolation } from '../core/repository-isolation.mts';
+import { workspaceRepo, workspaceSpool } from './workspace.mts';
 // Native Messaging Extension Bridge (`agent-messaging@1` SPI-first with SubprocessProtocolVersion = 1 fallback).
 // Attaches Northstar to messaging backbones via `agent-messaging@1` SPI (`send`, `rooms`, `peers`)
 // and preserves backward-compatible JSON-RPC 2.0 v1 SubprocessExtension framing with crash-safe
@@ -81,6 +83,7 @@ export async function dispatchWebhookDecisionViaSpi(
   messagingPort: AgentMessagingPort = new SpiAgentMessagingAdapter(),
 ): Promise<readonly SpiMessagingDispatchOutcome[]> {
   if (!decision.accepted) return [];
+  checkPayload(workspaceRepo(), decision);
   const status = await messagingPort.status();
   const knownRooms = status.available ? await messagingPort.rooms() : { rooms: [] };
   const roomIds = new Set(knownRooms.rooms.map((r) => r.id));
@@ -88,7 +91,7 @@ export async function dispatchWebhookDecisionViaSpi(
 
   for (const dispatch of decision.dispatches) {
     if (dispatch.target !== 'agent-bus-room' && dispatch.target !== 'tri-agent-swarm') continue;
-    const room = dispatch.agentBusRoom ?? `roadmap-${dispatch.repo.split('/').pop() ?? 'repo'}`;
+    const room = repositoryRoom(dispatch.repo);
     const body = [
       `[Northstar] ${decision.ruleMatched} on ${dispatch.repo}`,
       `Target: ${dispatch.target} (priority=${dispatch.priority}, autonomy=${dispatch.autonomyMode})`,
@@ -124,6 +127,7 @@ export async function dispatchWebhookDecisionViaSpi(
  * `ackInbound`, `nackInbound`, `health`, `shutdown`) with optional crash-safe spool file.
  */
 export class AgentBusSubprocessWorker {
+  readonly #sessionRepo = workspaceRepo();
   #extensionName: string;
   #mode = 'bridge';
   #backbone = 'nats';
@@ -132,6 +136,7 @@ export class AgentBusSubprocessWorker {
   #ackedCount = 0;
   #nackedCount = 0;
   readonly #spoolPath: string | undefined;
+  readonly #spoolInput: string | undefined;
   readonly #messagingPort: AgentMessagingPort | undefined;
   readonly #inboundQueue: AgentBusInboundItem[] = [];
   readonly #inFlight = new Map<string, AgentBusInboundItem>();
@@ -139,7 +144,8 @@ export class AgentBusSubprocessWorker {
 
   constructor(options: ExtensionWorkerOptions = {}) {
     this.#extensionName = options.extensionName ?? 'northstar-bridge';
-    this.#spoolPath = options.spoolPath;
+    this.#spoolInput = options.spoolPath;
+    this.#spoolPath = options.spoolPath ? workspaceSpool(options.spoolPath) : undefined;
     this.#messagingPort = options.messagingPort;
     this.#onBackboneEvent = options.onBackboneEvent;
     this.#loadSpool();
@@ -150,6 +156,7 @@ export class AgentBusSubprocessWorker {
     readonly spiDispatched: readonly SpiMessagingDispatchOutcome[];
     readonly spooled: readonly MessagingInboundItem[];
   }> {
+    workspaceRepo(process.cwd(), this.#sessionRepo);
     if (this.#messagingPort) {
       const spiDispatched = await dispatchWebhookDecisionViaSpi(decision, this.#messagingPort);
       if (spiDispatched.length > 0 && spiDispatched.every((item) => item.ok)) {
@@ -163,36 +170,36 @@ export class AgentBusSubprocessWorker {
 
   #loadSpool(): void {
     if (!this.#spoolPath || !fs.existsSync(this.#spoolPath)) return;
-    try {
-      const raw = fs.readFileSync(this.#spoolPath, 'utf8');
-      const parsed = JSON.parse(raw) as unknown;
-      if (Array.isArray(parsed)) {
-        for (const item of parsed) {
-          if (item && typeof item === 'object' && 'id' in item) {
-            this.#inboundQueue.push(item as AgentBusInboundItem);
-          }
-        }
-      }
-    } catch {
-      // ignore corrupted/empty spool and start clean
+    const repo = workspaceRepo();
+    const parsed: unknown = JSON.parse(fs.readFileSync(this.#spoolPath, 'utf8'));
+    checkPayload(repo, parsed);
+    if (!Array.isArray(parsed)) throw new Error('Invalid repository spool');
+    for (const item of parsed as AgentBusInboundItem[]) {
+      const room = repositoryRoom(repo);
+      requireIsolation(item.envelope?.room === room && item.envelope.to.length === 1 &&
+        item.envelope.to[0] === 'room:' + room && item.cursor_key?.toLowerCase() === 'github:' + repo);
+      this.#inboundQueue.push(item);
     }
   }
 
   #persistSpool(): void {
     if (!this.#spoolPath) return;
+    requireIsolation(!!this.#spoolInput && workspaceSpool(this.#spoolInput) === this.#spoolPath);
     fs.mkdirSync(path.dirname(this.#spoolPath), { recursive: true });
     const allPending = [...this.#inFlight.values(), ...this.#inboundQueue];
-    const tmp = `${this.#spoolPath}.tmp`;
-    fs.writeFileSync(tmp, `${JSON.stringify(allPending, null, 2)}\n`, 'utf8');
+    checkPayload(workspaceRepo(), allPending);
+    const tmp = this.#spoolPath + '.' + crypto.randomUUID();
+    fs.writeFileSync(tmp, `${JSON.stringify(allPending, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
     fs.renameSync(tmp, this.#spoolPath);
   }
 
   enqueueWebhookDecision(decision: WebhookRoutingDecision): AgentBusInboundItem[] {
     if (!decision.accepted) return [];
+    checkPayload(workspaceRepo(process.cwd(), this.#sessionRepo), decision);
     const created: AgentBusInboundItem[] = [];
     for (const dispatch of decision.dispatches) {
       if (dispatch.target !== 'agent-bus-room' && dispatch.target !== 'tri-agent-swarm') continue;
-      const room = dispatch.agentBusRoom ?? `roadmap-${dispatch.repo.split('/').pop() ?? 'repo'}`;
+      const room = repositoryRoom(dispatch.repo);
       const id = `ns-${decision.envelope.correlationId}-${dispatch.target}`;
       if (this.#inFlight.has(id) || this.#inboundQueue.some((i) => i.id === id)) continue;
       const item: AgentBusInboundItem = {
@@ -240,6 +247,7 @@ export class AgentBusSubprocessWorker {
     readonly method?: string;
     readonly params?: Record<string, unknown>;
   }): Promise<Record<string, unknown> | null> {
+    workspaceRepo(process.cwd(), this.#sessionRepo);
     const { id, method, params = {} } = msg;
 
     if (id === undefined || id === null) {
@@ -289,6 +297,13 @@ export class AgentBusSubprocessWorker {
       });
     }
 
+    if (method === 'event' || method === 'eventBatch') {
+      const repo = workspaceRepo();
+      const events = method === 'event' ? [params.event] : params.events;
+      if (!Array.isArray(events) || !events.every((event: AgentBusBackboneEvent) =>
+        event?.envelope?.room === repositoryRoom(repo))) return err(-32602, 'Repository room required');
+      checkPayload(repo, events);
+    }
     if (method === 'event') {
       const ev = params.event as AgentBusBackboneEvent | undefined;
       if (ev && this.#onBackboneEvent) await this.#onBackboneEvent(ev);

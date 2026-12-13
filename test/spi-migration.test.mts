@@ -1,3 +1,4 @@
+import { useSyntheticWorkspace } from './synthetic-workspace.mts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -79,6 +80,8 @@ ${handlerSource}
   return file;
 }
 
+useSyntheticWorkspace();
+
 test('zero-provider fallback works cleanly across all 4 consumed SPI contracts', async () => {
   const tmp = makeTempSpiEnv();
   try {
@@ -124,7 +127,7 @@ test('zero-provider fallback works cleanly across all 4 consumed SPI contracts',
 
     // Webhook verification falls back cleanly to WebCrypto HMAC-SHA256
     const secret = 'fallback-webhook-secret';
-    const body = JSON.stringify({ repo: 'ryanhelms/northstar' });
+    const body = JSON.stringify({ repo: 'acme/widget' });
     const nowSec = Math.floor(Date.now() / 1000);
     const ts = String(nowSec);
     const sig = await signMessagingWebhookSignature(body, ts, secret);
@@ -164,7 +167,7 @@ test('zero-provider fallback works cleanly across all 4 consumed SPI contracts',
       rawBody: '{}',
       payload: {
         action: 'published',
-        repository: { full_name: 'ryanhelms/northstar' },
+        repository: { full_name: 'acme/widget' },
         sender: { login: 'ryanhelms', type: 'User' },
         release: { tag_name: 'v0.4.0' },
       },
@@ -229,9 +232,9 @@ if (req.op === 'status') {
   fsMod.appendFileSync(${JSON.stringify(sentLogFile)}, JSON.stringify(req.params) + '\\n');
   respond({ ok: true, provider: 'mock-msg', result: { delivered: true, messageId: 'msg-mock-42' } });
 } else if (req.op === 'rooms') {
-  respond({ ok: true, provider: 'mock-msg', result: { rooms: [{ id: 'roadmap-northstar', name: 'Roadmap Northstar', memberCount: 3, members: ['claude', 'codex', 'antigravity'] }] } });
+  respond({ ok: true, provider: 'mock-msg', result: { rooms: [{ id: 'roadmap-acme_widget', name: 'Roadmap Northstar', memberCount: 3, members: ['claude', 'codex', 'antigravity'] }] } });
 } else if (req.op === 'peers') {
-  respond({ ok: true, provider: 'mock-msg', result: { peers: [{ id: 'claude-1', harness: 'claude', status: 'online', rooms: ['roadmap-northstar'] }] } });
+  respond({ ok: true, provider: 'mock-msg', result: { peers: [{ id: 'claude-1', harness: 'claude', status: 'online', rooms: ['roadmap-acme_widget'] }] } });
 } else if (req.op === 'webhook-verify') {
   const valid = req.params.signature === 'sha256=mock-trusted';
   respond({ ok: true, provider: 'mock-msg', result: { valid, reason: valid ? null : 'rejected by mock-msg', keyId: 'k-mock-1' } });
@@ -315,7 +318,7 @@ if (req.op === 'scan-payload') {
     assert.equal(envA.claude.version, 'claude 1.0-A');
     assert.equal(envA.messaging.connected, true);
     assert.equal(envA.messaging.provider, 'mock-msg');
-    assert.equal(envA.messaging.rooms[0]?.id, 'roadmap-northstar');
+    assert.equal(envA.messaging.rooms[0]?.id, 'roadmap-acme_widget');
     assert.equal(envA.hybridBusReady, true);
     assert.equal(envA.invocation.provider, 'mock-inv');
     assert.equal(envA.invocation.targets.length, 2);
@@ -341,7 +344,7 @@ if (req.op === 'scan-payload') {
       deliveryId: 'spi-del-1',
       rawBody: '{}',
       payload: {
-        repository: { full_name: 'ryanhelms/northstar' },
+        repository: { full_name: 'acme/widget' },
         sender: { login: 'ryanhelms', type: 'User' },
         pages: [{ page_name: 'Trajectory', title: 'Trajectory' }],
       },
@@ -353,7 +356,7 @@ if (req.op === 'scan-payload') {
 
     const verifier = new SpiMessagingWebhookVerifier(spi.messaging);
     const badSig = await verifier.verify({
-      rawBody: JSON.stringify({ repo: 'ryanhelms/northstar' }),
+      rawBody: JSON.stringify({ repo: 'acme/widget' }),
       timestampHeader: '1765400000',
       signatureHeader: 'sha256=untrusted',
     });
@@ -361,7 +364,7 @@ if (req.op === 'scan-payload') {
     assert.equal(badSig.provider, 'mock-msg');
 
     const okSig = await verifier.verify({
-      rawBody: JSON.stringify({ repo: 'ryanhelms/northstar' }),
+      rawBody: JSON.stringify({ repo: 'acme/widget' }),
       timestampHeader: '1765400000',
       signatureHeader: 'sha256=mock-trusted',
     });
@@ -382,7 +385,7 @@ if (req.op === 'scan-payload') {
 
     // Verify dlp-sanitizer@0.1 blocks custom secret and NorthstarRuntimeFacade.validateWithDlp honors it
     const facade = new NorthstarRuntimeFacade({ spi });
-    const reg = createEmptyRegistry('ryanhelms/northstar');
+    const reg = createEmptyRegistry('acme/widget');
     reg.north_stars.push({ id: 'NS-1', title: 'Keep CUSTOM_SECRET_MARKER private' });
     const valBlocked = await facade.validateWithDlp(reg);
     assert.equal(valBlocked.ok, false);
@@ -428,7 +431,7 @@ test('dlp-sanitizer@0.1 enforces fail-closed when an injected or exec DLP stage 
 test('context-provider@1 collects budgeted DLP-safe context, handles wire requests, and isolates registration', async () => {
   const tmp = makeTempSpiEnv();
   try {
-    const repoDir = path.join(tmp.dir, 'sample-repo');
+    const repoDir = path.join(process.cwd(), 'sample-repo');
     fs.mkdirSync(repoDir, { recursive: true });
     fs.writeFileSync(
       path.join(repoDir, 'Trajectory.md'),

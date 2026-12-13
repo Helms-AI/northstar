@@ -2,6 +2,13 @@
 
 All notable changes to `northstar` will be documented in this file.
 
+## [0.5.3] - 2026-12-13
+
+### Fixed
+
+- CLI, MCP, context collection and roadmap storage reject conflicting checkout identities, foreign repository references and unsafe local paths. Sync checks issue ownership before editing.
+- Restart the extension in each checkout. Use a separate local spool and join the lowercase `roadmap-<owner>_<repo>` room. The webhook worker rejects missing and conflicting repository identities.
+
 ## [0.5.2] - 2026-12-13
 
 ### Fixed

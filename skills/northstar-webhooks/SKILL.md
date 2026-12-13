@@ -36,6 +36,8 @@ node scripts/northstar.mts webhook-route --event release --file payload.json
 
 ## Attaching to `agent-messaging@1` & Subprocess Bridges
 
+Run the extension in the target checkout with `--spool auto` for a private queue in its Git metadata directory. Use the lowercase `roadmap-<owner>_<repo>` room. Reject mismatched identities and never forward shared queue contents.
+
 Northstar dispatches outbound webhook room notifications (`dispatchWebhookDecisionViaSpi`) through the active `agent-messaging@1` SPI provider (`send`, `rooms`, `webhook-verify`) with zero hardcoded messaging daemon coupling, and also ships a `SubprocessExtension` worker (`SubprocessProtocolVersion = 1`) at `node scripts/northstar.mts extension` with crash-safe disk spooling (`ackInbound` / `nackInbound`).
 
 For Cloudflare Worker and runtime interop with inbound messaging webhooks, `RouterHandler` supports standard `X-Agent-Messaging-*` headers on `/webhooks/agent-messaging` (alongside backward-compatible `X-Agent-Bus-*` headers on `/webhooks/agent-bus`) and accepts an injectable `MessagingWebhookVerifierStrategy` (backed by `agent-messaging@1` `webhook-verify` in Node 24 via `SpiMessagingWebhookVerifier`, or Web Crypto `WebCryptoMessagingWebhookVerifier` in Workers).

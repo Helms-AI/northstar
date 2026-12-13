@@ -1,6 +1,6 @@
+import { useSyntheticWorkspace } from './synthetic-workspace.mts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
@@ -15,9 +15,11 @@ import {
   serveAgentBusExtension,
 } from '../lib/runtime/agent-bus-extension.mts';
 
+useSyntheticWorkspace();
+
 test('verifyAgentBusWebhookSignature validates HMAC-SHA256 and enforces replay-skew window', async () => {
   const secret = 'bus-webhook-secret';
-  const body = JSON.stringify({ kind: 'post', room: 'roadmap-northstar' });
+  const body = JSON.stringify({ kind: 'post', room: 'roadmap-acme_widget' });
   const nowSec = 1_765_400_000;
   const ts = String(nowSec);
   const sig = await signAgentBusWebhookSignature(body, ts, secret);
@@ -53,7 +55,7 @@ test('AgentBusSubprocessWorker implements agent-bus SubprocessProtocolVersion=1 
     jsonrpc: '2.0',
     id: 2,
     method: 'eventBatch',
-    params: { events: [{ kind: 'post', seq: 10 }, { kind: 'post', seq: 11 }] },
+    params: { events: [{ kind: 'post', envelope: { room: 'roadmap-acme_widget' }, seq: 10 }, { kind: 'post', envelope: { room: 'roadmap-acme_widget' }, seq: 11 }] },
   });
   assert.equal((batchRes?.result as { delivered: number }).delivered, 2);
   assert.deepEqual(seenEvents, ['post', 'post']);
@@ -65,14 +67,14 @@ test('AgentBusSubprocessWorker implements agent-bus SubprocessProtocolVersion=1 
     deliveryId: 'ext-del-1',
     rawBody: '{}',
     payload: {
-      repository: { full_name: 'ryanhelms/northstar' },
+      repository: { full_name: 'acme/widget' },
       sender: { login: 'ryanhelms', type: 'User' },
       pages: [{ page_name: 'Trajectory', title: 'Trajectory' }],
     },
   });
   const queued = worker.enqueueWebhookDecision(decision);
   assert.ok(queued.length >= 2);
-  assert.equal(queued[0]?.envelope.room, 'roadmap-northstar');
+  assert.equal(queued[0]?.envelope.room, 'roadmap-acme_widget');
 
   const polled = await worker.handleMessage({ jsonrpc: '2.0', id: 3, method: 'pollInbound', params: {} });
   const items = (polled?.result as { items: Array<{ id: string }> }).items;
@@ -109,7 +111,7 @@ test('serveAgentBusExtension handles stdio JSON-RPC frames until shutdown', asyn
 });
 
 test('AgentBusSubprocessWorker persists inbound spool across restarts and requeues on nackInbound', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ns-spool-'));
+  const dir = fs.mkdtempSync(path.join(process.cwd(), 'ns-spool-'));
   const spoolPath = path.join(dir, 'inbound.json');
   try {
     const processor = new WebhookProcessor();
@@ -119,7 +121,7 @@ test('AgentBusSubprocessWorker persists inbound spool across restarts and requeu
       rawBody: '{}',
       payload: {
         action: 'published',
-        repository: { full_name: 'ryanhelms/northstar' },
+        repository: { full_name: 'acme/widget' },
         sender: { login: 'ryanhelms', type: 'User' },
         release: { tag_name: 'v0.2.0' },
       },
@@ -152,4 +154,15 @@ test('AgentBusSubprocessWorker persists inbound spool across restarts and requeu
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('automatic spool is private to the checkout and refuses a mixed queue', async () => {
+  const worker = new AgentBusSubprocessWorker({ spoolPath: 'auto' });
+  await worker.handleMessage({ id: 1, method: 'pollInbound' });
+  const file = path.join('.git', 'northstar-acme_widget.json');
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), []);
+  const mixed = JSON.stringify([{ id: 'message', envelope: { room: 'roadmap-beta_widget' } }]);
+  fs.writeFileSync(file, mixed);
+  assert.throws(() => new AgentBusSubprocessWorker({ spoolPath: 'auto' }), /Repository isolation/);
+  assert.equal(fs.readFileSync(file, 'utf8'), mixed);
 });

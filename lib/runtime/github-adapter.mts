@@ -1,3 +1,5 @@
+import { checkPayload, ISOLATION_ERROR, repositoryKey, repositoryRoom, requireIsolation } from '../core/repository-isolation.mts';
+import { workspaceRepo, workspacePath } from './workspace.mts';
 // Node 24 strict TypeScript EIP Channel Adapters wrapping git & gh CLI via execFileSync.
 // Translates external GitHub canonical roadmap storage (`refs/heads/northstar-roadmap`),
 // GitHub Wiki projection, Issues, Labels, Milestones, Discussions (GraphQL),
@@ -241,12 +243,16 @@ export interface DetectedRepoErr {
 export type DetectedRepo = DetectedRepoOk | DetectedRepoErr;
 
 export function detectRepo(repoPath = process.cwd(), explicitRepo: string | null = null): DetectedRepo {
-  const args = ['repo', 'view'];
-  if (explicitRepo) args.push(explicitRepo);
+  const blocked: DetectedRepoErr = { ok: false, error: ISOLATION_ERROR };
+  let key: string;
+  try { key = workspaceRepo(repoPath, explicitRepo); } catch { return blocked; }
+  const viewer = runExec('gh', ['api', 'user', '--jq', '.login'], { cwd: repoPath, allowFail: true });
+  if (!viewer.ok || !/^[a-z0-9-]+$/i.test(viewer.stdout)) return blocked;
+  const args = ['repo', 'view', key];
   args.push('--json', 'nameWithOwner,url,hasWikiEnabled,hasDiscussionsEnabled,hasIssuesEnabled,hasProjectsEnabled,isPrivate,isArchived,viewerPermission,defaultBranchRef,description');
   const res = runExec('gh', args, { cwd: repoPath, allowFail: true });
   if (!res.ok) {
-    return { ok: false, error: res.stderr || 'Unable to detect GitHub repository via gh CLI' };
+    return { ok: false, error: 'Unable to detect GitHub repository via gh CLI' };
   }
   const malformed: DetectedRepoErr = { ok: false, error: 'Incomplete GitHub repository settings. Check gh access and version.' };
   let data: unknown;
@@ -262,6 +268,8 @@ export function detectRepo(repoPath = process.cwd(), explicitRepo: string | null
       !('isArchived' in data) || typeof data.isArchived !== 'boolean' ||
       !('viewerPermission' in data) || typeof data.viewerPermission !== 'string' ||
       !('defaultBranchRef' in data)) return malformed;
+  if (data.nameWithOwner.toLowerCase() !== key || data.url.toLowerCase() !== 'https://github.com/' + key ||
+      !data.viewerPermission) return blocked;
   const branch = data.defaultBranchRef;
   if (branch !== null && (typeof branch !== 'object' || !('name' in branch) || typeof branch.name !== 'string')) return malformed;
   const parts = data.nameWithOwner.split('/');
@@ -411,7 +419,7 @@ function createDiscussionGraphql(args: { readonly repoId: string; readonly categ
   return { ok: true as const, discussion: parsed.data?.createDiscussion?.discussion ?? null };
 }
 
-export function bootstrapLabels({ repo, dryRun = false }: { readonly repo: string; readonly dryRun?: boolean | undefined }) {
+function bootstrapLabels({ repo, dryRun = false }: { readonly repo: string; readonly dryRun?: boolean | undefined }) {
   const actions: Array<{ action: string; name: string; color?: string; error?: string }> = [];
   for (const label of STANDARD_LABELS) {
     if (dryRun) {
@@ -516,6 +524,9 @@ export class NorthstarRuntimeFacade {
 
   /** Validate registry via core pipeline and dlp-sanitizer@0.1 SPI pipeline (fail-closed on external errors, built-in fallback). */
   async validateWithDlp(registry: RoadmapRegistry | RoadmapRegistryInput): Promise<RuntimeValidateResult> {
+    const key = workspaceRepo();
+    requireIsolation(typeof registry.repo === 'string');
+    checkPayload(key, registry);
     const coreRes = this.core.validate(registry);
     const dlpRes = await this.spi.dlp.scanPayloadMapAsync({
       'Roadmap-Registry.md': renderRegistryMarkdown(registry),
@@ -539,6 +550,9 @@ export class NorthstarRuntimeFacade {
   ): RuntimeStatusResult {
     const repoPath = options.repoPath ?? process.cwd();
     const repo = detectRepo(repoPath, options.repo ?? null);
+    environment = { ...environment, messaging: { ...environment.messaging,
+      rooms: repo.ok ? environment.messaging.rooms.filter(room => room.id === repositoryRoom(repo.repo)) : [],
+    } };
     if (!repo.ok) {
       return {
         ok: false,
@@ -675,9 +689,10 @@ export class NorthstarRuntimeFacade {
     const keyDocs: Record<string, string> = {};
     for (const rel of ['README.md', 'AGENTS.md', 'CHANGELOG.md']) {
       const p = path.join(repoPath, rel);
-      if (fs.existsSync(p)) keyDocs[rel] = fs.readFileSync(p, 'utf8').slice(0, 6000);
+      if (fs.existsSync(p)) keyDocs[rel] = fs.readFileSync(workspacePath(p), 'utf8').slice(0, 6000);
     }
 
+    checkPayload(info.repo, { commits, prs, issues, releases, discussions: discussionsData.discussions, keyDocs });
     return {
       ok: loaded.ok,
       preflight,
@@ -746,6 +761,10 @@ export class NorthstarRuntimeFacade {
     const info = detectRepo(repoPath, options.repo ?? null);
     if (!info.ok) return info;
 
+    try {
+      const { repoPath: _path, ...payload } = options;
+      checkPayload(info.repo, payload);
+    } catch { return { ok: false as const, error: ISOLATION_ERROR }; }
     const dryRun = Boolean(options.dryRun);
     const shouldPush = !dryRun && options.push !== false && options.pushWiki !== false;
     const wikiMode = resolveWikiMode(info, options.wikiMode);
@@ -878,13 +897,18 @@ export class NorthstarRuntimeFacade {
     const policy = resolveAutonomyPolicy(autonomyMode);
     const effectiveDryRun = Boolean(options.dryRun) || !policy.allowsWikiPush;
     const shouldPush = !effectiveDryRun && options.push !== false;
+    const info = detectRepo(options.repoPath ?? process.cwd(), options.repo ?? options.registry.repo ?? null);
+    if (!info.ok) return info;
+    try {
+      requireIsolation(typeof options.registry.repo === 'string' && repositoryKey(options.registry.repo) === repositoryKey(info.repo));
+      const { repoPath: _path, ...payload } = options;
+      checkPayload(info.repo, payload);
+    } catch { return { ok: false as const, error: ISOLATION_ERROR }; }
     const val = this.core.validate(options.registry);
     if (!val.ok) {
       return { ...val, ok: false as const, error: 'Registry failed validation or hygiene check; aborting sync' };
     }
 
-    const info = detectRepo(options.repoPath ?? process.cwd(), options.repo ?? options.registry.repo ?? null);
-    if (!info.ok) return info;
     const wikiMode = resolveWikiMode(info, options.wikiMode);
     const wikiCheck = info.hasWikiEnabled && wikiMode !== 'off' ? this.storage.probeStatus(info, { wikiMode }) : undefined;
     const preflight = preflightFor(info, { ...options, requireIssues: shouldPush }, wikiCheck);
@@ -924,10 +948,20 @@ export class NorthstarRuntimeFacade {
     for (const iss of existingIssues) {
       const rid = extractRoadmapIdFromBody(iss.body ?? '');
       if (rid) {
+        if (existingIssueByStep.has(rid) || !Number.isSafeInteger(iss.number) || iss.number < 1) {
+          return { ok: false as const, error: ISOLATION_ERROR };
+        }
         existingIssueByStep.set(rid, iss.number);
         const step = registry.steps.find((s) => s.id === rid);
-        if (step) step.github.issue = iss.number;
+        if (step) {
+          if (step.github.issue != null && step.github.issue !== iss.number) return { ok: false as const, error: ISOLATION_ERROR };
+          step.github.issue = iss.number;
+        }
       }
+    }
+
+    if (registry.steps.some(step => step.github.issue != null && existingIssueByStep.get(step.id) !== step.github.issue)) {
+      return { ok: false as const, error: ISOLATION_ERROR };
     }
 
     const discData =
@@ -1007,6 +1041,7 @@ export class NorthstarRuntimeFacade {
       pageUrls: saveRes.storage.pageUrls,
     });
 
+    checkPayload(info.repo, commands);
     const labelResult = bootstrapLabels({ repo: info.repo, dryRun: effectiveDryRun || !shouldPush });
     const milestonesRes = runExec('gh', ['api', `repos/${info.repo}/milestones?state=all`], { allowFail: true });
     const existingMilestones = milestonesRes.ok && milestonesRes.stdout ? (JSON.parse(milestonesRes.stdout) as Array<{ title: string }>) : [];
@@ -1057,6 +1092,9 @@ export class NorthstarRuntimeFacade {
           if (cmd.milestone) createArgs.push('--milestone', cmd.milestone);
           const created = runExec('gh', createArgs, { allowFail: true });
           const numMatch = /\/issues\/(\d+)$/.exec(created.stdout);
+          if (created.ok && numMatch) {
+            requireIsolation(created.stdout.toLowerCase() === 'https://github.com/' + repositoryKey(info.repo) + numMatch[0]);
+          }
           if (created.ok && numMatch && numMatch[1]) {
             const num = Number.parseInt(numMatch[1], 10);
             if (step) {

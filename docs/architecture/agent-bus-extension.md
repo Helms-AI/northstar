@@ -5,14 +5,16 @@ description: How Northstar attaches to agent-bus via the native SubprocessExtens
 status: stable
 tags: [architecture, agent-bus, extensions, webhooks, nats]
 generated:
-  by: northstar/0.5.2
-  at: "2026-12-13T05:46:00Z"
-stale_after: "2027-06-11T05:46:00Z"
+  by: northstar/0.5.3
+  at: "2026-12-13T06:16:00Z"
+stale_after: "2027-06-11T06:16:00Z"
 ---
 
 # Agent Bus Extension Integration
 
 `agent-bus` enforces a strict **transport-only** boundary — roadmap logic, GitHub API calls, and task semantics must never be added to `agent-bus` core. Instead, Northstar plugs directly into `agent-bus`'s existing **Backbone Extension Framework** (`ExtensionHost`) via two zero-coupling contracts:
+
+Launch a separate extension in each checkout. Join the lowercase `roadmap-<owner>_<repo>` room and include the repository slug in messaging webhooks. The packaged extension uses `--spool auto` to keep its queue in the checkout’s Git metadata directory, outside tracked files. Keep custom spool paths inside the checkout and exclude them from version control. Do not copy old shared queues into a checkout.
 
 ## 1. Installable GitHub Release Package (`extension.json` v1 + NATS JetStream)
 
@@ -25,7 +27,7 @@ Northstar packages `northstar-bridge` as a portable, SHA-256-verified GitHub Rel
 Install directly into `agent-bus` (`v2.4.0+`) so the verified package persists in NATS JetStream KV (`ABEXT_REGISTRY_<ns>`) + Object Store (`ABEXT_BLOBS_<ns>`) and auto-loads on every `agent-bus` server start:
 
 ```bash
-agent-bus extension install Helms-AI/northstar@v0.5.2 --enable
+agent-bus extension install Helms-AI/northstar@v0.5.3 --enable
 agent-bus extension health --json
 ```
 
@@ -40,7 +42,7 @@ For manual local registration in `~/.config/agent-bus/config.json`, use `agent-b
       "type": "subprocess",
       "mode": "bridge",
       "command": "node",
-      "args": ["/path/to/northstar/scripts/northstar.mts", "extension", "--spool", "~/.config/northstar/bridge-spool.json"],
+      "args": ["/path/to/northstar/scripts/northstar.mts", "extension", "--spool", "auto"],
       "sha256": "<sha256-of-scripts-northstar-mts>",
       "rooms": ["roadmap-*"],
       "markers": ["NORTHSTAR-EVENT", "NORTHSTAR-SWARM", "DECISION"],

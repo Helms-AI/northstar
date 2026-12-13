@@ -1,3 +1,5 @@
+import { checkPayload, ISOLATION_ERROR, requireIsolation } from '../core/repository-isolation.mts';
+import { workspaceRepo, workspacePath } from './workspace.mts';
 // Zero-dependency strict TypeScript stdio JSON-RPC 2.0 MCP server for Northstar.
 // Exposes northstar_* tools (including northstar_webhook_route) and canonical resources
 // across Claude Code, OpenAI Codex, and Google Antigravity.
@@ -31,7 +33,7 @@ import {
   type WikiProjectionMode,
 } from '../core/types.mts';
 import { DEFAULT_WEBHOOK_RULES } from '../core/webhook-router.mts';
-import { NorthstarRuntimeFacade, detectRepo } from './github-adapter.mts';
+import { NorthstarRuntimeFacade } from './github-adapter.mts';
 
 const MAX_FRAME_BYTES = 4 * 1024 * 1024;
 const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'] as const;
@@ -95,11 +97,19 @@ function validateArgs(schema: JsonSchemaObject, args: unknown): asserts args is 
 }
 
 function loadRegistryInput(args: Record<string, unknown>, runtime: NorthstarRuntimeFacade, defaultCwd: string): RoadmapRegistry {
+  const key = workspaceRepo(defaultCwd);
+  const registry = readRegistry(args, runtime, defaultCwd);
+  checkPayload(key, registry);
+  return registry;
+}
+
+function readRegistry(args: Record<string, unknown>, runtime: NorthstarRuntimeFacade, defaultCwd: string): RoadmapRegistry {
   if (args.registry && typeof args.registry === 'object') {
     const raw = args.registry as RoadmapRegistryInput;
+    requireIsolation(typeof raw.repo === 'string');
     return {
       schema_version: raw.schema_version ?? 1,
-      repo: raw.repo ?? 'owner/repo',
+      repo: raw.repo,
       last_run_at: raw.last_run_at ?? new Date().toISOString(),
       last_analyzed_sha: raw.last_analyzed_sha ?? null,
       autonomy_mode: raw.autonomy_mode ?? DEFAULT_AUTONOMY_MODE,
@@ -111,10 +121,12 @@ function loadRegistryInput(args: Record<string, unknown>, runtime: NorthstarRunt
     return parseRegistryMarkdown(args.registry_markdown);
   }
   if (typeof args.registry_path === 'string') {
-    const abs = path.resolve(defaultCwd, args.registry_path);
+    const abs = workspacePath(args.registry_path, defaultCwd);
     const raw = fs.readFileSync(abs, 'utf8');
+    checkPayload(workspaceRepo(), raw);
     if (abs.endsWith('.json')) {
       const parsed = JSON.parse(raw) as RoadmapRegistryInput;
+      checkPayload(workspaceRepo(), parsed);
       return loadRegistryInput({ registry: parsed }, runtime, defaultCwd);
     }
     return parseRegistryMarkdown(raw);
@@ -481,13 +493,8 @@ function buildToolDefinitions(runtime: NorthstarRuntimeFacade, defaultCwd: strin
         },
       },
       handler: (a) => {
-        let resolvedRepo = typeof a.repo === 'string' ? a.repo : null;
-        if (!resolvedRepo) {
-          const detected = detectRepo(typeof a.repo_path === 'string' ? path.resolve(a.repo_path) : defaultCwd);
-          if (detected.ok) resolvedRepo = detected.repo;
-        }
         return runtime.core.buildSwarmBundle({
-          repo: resolvedRepo ?? 'auto-detect',
+          repo: workspaceRepo(defaultCwd),
           autonomyMode: (a.autonomy_mode as AutonomyMode | undefined) ?? DEFAULT_AUTONOMY_MODE,
           peerMode: (a.peer_mode as PeerMode | undefined) ?? DEFAULT_PEER_MODE,
           focusPrompt: typeof a.focus_prompt === 'string' ? a.focus_prompt : undefined,
@@ -528,7 +535,7 @@ function buildToolDefinitions(runtime: NorthstarRuntimeFacade, defaultCwd: strin
 
 export async function handleRpc(
   request: { readonly jsonrpc?: string; readonly id?: string | number | null; readonly method?: string; readonly params?: Record<string, unknown> } | null | undefined,
-  options: { readonly defaultCwd?: string | undefined; readonly runtime?: NorthstarRuntimeFacade | undefined } = {},
+  options: { readonly sessionRepo?: string; readonly defaultCwd?: string | undefined; readonly runtime?: NorthstarRuntimeFacade | undefined } = {},
 ) {
   const { method, id, params = {} } = request ?? {};
   if (id === undefined) return null;
@@ -583,6 +590,9 @@ export async function handleRpc(
   }
 
   try {
+    const { repo_path, registry_path, ...payload } = toolArgs;
+    const key = workspaceRepo(typeof repo_path === 'string' ? repo_path : options.defaultCwd, options.sessionRepo);
+    checkPayload(key, payload);
     const value = await descriptor.handler(toolArgs);
     return ok({
       content: [{ type: 'text', text: JSON.stringify(value, null, 2) }],
@@ -590,7 +600,7 @@ export async function handleRpc(
     });
   } catch (e) {
     return ok({
-      content: [{ type: 'text', text: JSON.stringify({ ok: false, error: e instanceof Error ? e.message : String(e) }, null, 2) }],
+      content: [{ type: 'text', text: JSON.stringify({ ok: false, error: e instanceof Error && e.message === ISOLATION_ERROR ? ISOLATION_ERROR : 'Northstar operation failed. Check inputs and access.' }, null, 2) }],
       isError: true,
     });
   }
@@ -601,6 +611,7 @@ export async function serveMcp(
   output: Writable = process.stdout,
   options: { readonly defaultCwd?: string | undefined } = {},
 ): Promise<void> {
+  const sessionRepo = workspaceRepo(options.defaultCwd);
   const runtime = new NorthstarRuntimeFacade();
   const write = (msg: unknown): void => {
     output.write(`${JSON.stringify(msg)}\n`);
@@ -624,7 +635,7 @@ export async function serveMcp(
         write({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Invalid JSON' } });
         continue;
       }
-      const reply = await handleRpc(msg, { defaultCwd: options.defaultCwd, runtime });
+      const reply = await handleRpc(msg, { sessionRepo, defaultCwd: options.defaultCwd, runtime });
       if (reply) write(reply);
     }
     if (buffer.length > MAX_FRAME_BYTES) throw new Error('MCP frame exceeds size limit');

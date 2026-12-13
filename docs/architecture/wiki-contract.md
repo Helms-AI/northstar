@@ -5,14 +5,18 @@ description: Single-authority canonical storage on refs/heads/northstar-roadmap 
 status: stable
 tags: [architecture, github-wiki, trajectory, roadmap, storage]
 generated:
-  by: northstar/0.5.2
-  at: "2026-12-13T05:46:00Z"
-stale_after: "2027-06-11T05:46:00Z"
+  by: northstar/0.5.3
+  at: "2026-12-13T06:16:00Z"
+stale_after: "2027-06-11T06:16:00Z"
 ---
 
 # Universal GitHub Wiki & Storage Contract
 
 Northstar stores the roadmap on a dedicated branch. A GitHub wiki can mirror that branch. Run the [GitHub preflight](../reference/mcp-and-cli.md#github-preflight) before setup to see which features and permissions are available.
+
+## Repository ownership
+
+The roadmap branch and Wiki use separate caches keyed by the full repository identity. Northstar verifies branch ownership before reconciliation and checks managed pages, registry identity, trajectory references and commit metadata before publication. On an isolation error, correct the offending input in its original workspace. Keep unrelated material out of diagnostics.
 
 ## Canonical Authority & Wiki Projection
 

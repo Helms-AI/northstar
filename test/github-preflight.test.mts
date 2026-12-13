@@ -18,6 +18,7 @@ type Scenario = 'free' | 'ok' | 'no-scope' | 'read-only' | 'read-scope' | 'publi
 const fakeGh = `#!/bin/sh
 set -eu
 case "$1 $2" in
+  "api user") echo fixture-user ;;
   "repo view")
     echo '{"nameWithOwner":"acme/demo","url":"https://github.com/acme/demo","defaultBranchRef":{"name":"main"},"description":"Demo","hasIssuesEnabled":true,"hasProjectsEnabled":true,"hasWikiEnabled":false,"hasDiscussionsEnabled":false,"isPrivate":true,"isArchived":false,"viewerPermission":"ADMIN"}' ;;
   "api orgs/acme")
@@ -82,6 +83,7 @@ function fixture(t: TestContext, scenario: Scenario): Fixture {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'northstar-preflight-'));
   const remote = path.join(dir, 'repo.git');
   const previous = process.env;
+  const cwd = process.cwd();
   // Each test runs synchronously. Restrict Git to local file transport and give
   // the fixture no real credentials, user config, or registered SPI providers.
   process.env = {
@@ -92,6 +94,7 @@ function fixture(t: TestContext, scenario: Scenario): Fixture {
     GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.com',
   };
   t.after(() => {
+    process.chdir(cwd);
     process.env = previous;
     try {
       assert.equal(fs.readFileSync(path.join(dir, 'unexpected'), 'utf8'), '');
@@ -103,6 +106,9 @@ function fixture(t: TestContext, scenario: Scenario): Fixture {
   fs.writeFileSync(path.join(dir, 'writes'), '');
   fs.writeFileSync(path.join(dir, 'gh'), fakeGh, { mode: 0o700 });
   git(dir, 'init', '--bare', '--quiet', '-b', 'main', remote);
+  git(dir, 'init', '-q');
+  git(dir, 'remote', 'add', 'origin', 'https://github.com/acme/demo.git');
+  process.chdir(dir);
   const tree = git(remote, 'mktree');
   git(remote, 'update-ref', 'refs/heads/main', git(remote, 'commit-tree', tree, '-m', 'Initial commit'));
 
@@ -134,8 +140,8 @@ const project = { repo, allowPartial: true, projectNumber: '7', wikiMode: 'off',
 
 test('startup asks how to proceed before init or sync writes when optional surfaces are unavailable', (t) => {
   const f = fixture(t, 'no-scope');
-  const init = f.runtime.initRepository({ repo, repoPath: f.remote });
-  const sync = f.runtime.syncAllSurfaces({ repo, repoPath: f.remote, registry: f.registry });
+  const init = f.runtime.initRepository({ repo, repoPath: process.cwd() });
+  const sync = f.runtime.syncAllSurfaces({ repo, repoPath: process.cwd(), registry: f.registry });
   for (const result of [init, sync]) {
     assert.equal(result.ok, false);
     assert.ok('preflight' in result && result.preflight?.prompt?.trim());
@@ -150,7 +156,7 @@ test('startup asks how to proceed before init or sync writes when optional surfa
 
 test('accepting optional omissions permits branch setup without changing repository settings', (t) => {
   const f = fixture(t, 'no-scope');
-  const result = f.runtime.initRepository({ repo, repoPath: f.remote, allowPartial: true });
+  const result = f.runtime.initRepository({ repo, repoPath: process.cwd(), allowPartial: true });
   assert.ok(result.ok && 'preflight' in result && result.preflight);
   assert.equal(result.preflight.ready, false);
   assert.equal(result.preflight.canProceed, true);
@@ -161,7 +167,7 @@ test('accepting optional omissions permits branch setup without changing reposit
 for (const scenario of ['read-only', 'read-scope', 'public-project', 'wrong-owner', 'no-scope'] as const) {
   test(`partial setup still blocks an ineligible explicit project (${scenario})`, (t) => {
     const f = fixture(t, scenario);
-    const result = f.runtime.syncAllSurfaces({ ...project, repoPath: f.remote, registry: f.registry });
+    const result = f.runtime.syncAllSurfaces({ ...project, repoPath: process.cwd(), registry: f.registry });
     assert.equal(result.ok, false);
     assert.ok('preflight' in result && result.preflight?.prompt?.trim());
     assert.equal(result.preflight.canProceed, false);
@@ -172,7 +178,7 @@ for (const scenario of ['read-only', 'read-scope', 'public-project', 'wrong-owne
 
 test('a different project with the same owner cannot substitute for an unlinked project number', (t) => {
   const f = fixture(t, 'ok');
-  const result = f.runtime.syncAllSurfaces({ ...project, projectNumber: '8', repoPath: f.remote, registry: f.registry });
+  const result = f.runtime.syncAllSurfaces({ ...project, projectNumber: '8', repoPath: process.cwd(), registry: f.registry });
   assert.equal(result.ok, false);
   assert.ok('preflight' in result && result.preflight?.prompt?.trim());
   assert.equal(result.preflight.selectedProject, null);
@@ -181,7 +187,7 @@ test('a different project with the same owner cannot substitute for an unlinked 
 
 test('a failed issue lookup stops sync before it can duplicate existing work', (t) => {
   const f = fixture(t, 'list-failed');
-  const result = f.runtime.syncAllSurfaces({ ...project, repoPath: f.remote, registry: f.registry });
+  const result = f.runtime.syncAllSurfaces({ ...project, repoPath: process.cwd(), registry: f.registry });
   assert.equal(result.ok, false);
   assert.ok('error' in result && result.error);
   assert.match(result.error, /existing issues/i);
@@ -190,7 +196,7 @@ test('a failed issue lookup stops sync before it can duplicate existing work', (
 
 test('preview stays read-only and first sync adds a newly created issue and stores both backlinks', (t) => {
   const f = fixture(t, 'ok');
-  const options = { ...project, repoPath: f.remote, registry: f.registry };
+  const options = { ...project, repoPath: process.cwd(), registry: f.registry };
   const preview = f.runtime.syncAllSurfaces({ ...options, projectNumber: 'auto', dryRun: true });
   assert.ok(preview.ok && 'projects' in preview);
   assert.deepEqual(preview.projects, [
@@ -229,7 +235,7 @@ for (const [scenario, reason] of [
 ] as const) {
   test(`project sync reports ${scenario} instead of claiming success`, (t) => {
     const f = fixture(t, scenario);
-    const result = f.runtime.syncAllSurfaces({ ...project, repoPath: f.remote, registry: f.registry });
+    const result = f.runtime.syncAllSurfaces({ ...project, repoPath: process.cwd(), registry: f.registry });
     assert.equal(result.ok, false);
     assert.ok('projects' in result && result.projects);
     const failure = result.projects[0];
@@ -254,7 +260,7 @@ if git show-ref --verify --quiet ${DEFAULT_ROADMAP_REF}; then
   exit 1
 fi
 `, { mode: 0o700 });
-  const result = f.runtime.syncAllSurfaces({ ...project, repoPath: f.remote, registry: f.registry });
+  const result = f.runtime.syncAllSurfaces({ ...project, repoPath: process.cwd(), registry: f.registry });
   assert.equal(result.ok, false);
   assert.ok('projects' in result && result.projects?.[0]?.action === 'synced-project-item');
   assert.ok('error' in result && result.error);
@@ -266,7 +272,7 @@ fi
 
 test('private Free setup skips Wiki enablement and browser prompts across branch operations', (t) => {
   const f = fixture(t, 'free');
-  const options = { repo, repoPath: f.remote, projectNumber: '7', allowPartial: true };
+  const options = { repo, repoPath: process.cwd(), projectNumber: '7', allowPartial: true };
   const init = f.runtime.initRepository({ ...options, enableWiki: true, openWiki: true });
   assert.ok(init.ok && 'storage' in init && init.storage);
   assert.equal(init.storage.wikiState, 'skipped');
@@ -283,4 +289,33 @@ test('private Free setup skips Wiki enablement and browser prompts across branch
   assert.ok(rec.ok && 'storage' in rec);
   assert.equal(rec.storage.nextAction, null);
   assert.equal(rec.storage.projectionState, 'skipped');
+});
+
+test('explicit targets, registry owners and embedded references cannot override the checkout', (t) => {
+  const f = fixture(t, 'ok');
+  const foreign = 'acme/second';
+  for (const input of [
+    { repo: foreign, registry: f.registry },
+    { registry: createEmptyRegistry(foreign) },
+    { registry: f.registry, notes: 'https://github.com/acme/second/wiki/X' },
+    { registry: f.registry, trajectory: '# Repository Trajectory — `acme/second`' },
+    { registry: f.registry, questions: ['acme/second#123'] },
+  ]) {
+    const result = f.runtime.syncAllSurfaces({ ...project, ...input });
+    assert.equal(result.ok, false);
+    assert.match(JSON.stringify(result), /Repository isolation/);
+    assert.doesNotMatch(JSON.stringify(result), /second/);
+  }
+  assert.equal(f.runtime.initRepository({ ...project, vision: 'git@github.com:acme/second.git' }).ok, false);
+  git(process.cwd(), 'remote', 'set-url', '--push', 'origin', 'https://github.com/acme/second.git');
+  assert.equal(f.runtime.initRepository(project).ok, false);
+  assertNoWrites(f);
+});
+
+test('sync refuses an issue number with no local roadmap marker', (t) => {
+  const f = fixture(t, 'ok');
+  f.registry.steps[0]!.github.issue = 999;
+  const result = f.runtime.syncAllSurfaces({ ...project, registry: f.registry });
+  assert.equal(result.ok, false);
+  assertNoWrites(f);
 });

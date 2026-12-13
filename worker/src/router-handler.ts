@@ -1,3 +1,4 @@
+import { checkPayload } from '../../lib/core/repository-isolation.mts';
 // Pure Web-Standard Worker fetch handler separated from cloudflare:workers runtime
 // imports so it is 100% unit-testable under standard Vitest as well as Workers.
 
@@ -145,12 +146,15 @@ export async function handleWorkerFetch(
     const repoObj = payload.repository as { full_name?: unknown } | undefined;
     const repo = typeof repoObj?.full_name === 'string' ? repoObj.full_name.toLowerCase() : '';
     if (!repo || !allowedRepos.has(repo)) {
-      console.warn(JSON.stringify({ level: 'warn', route: '/webhooks/github', repo, msg: 'repo rejected by allowlist' }));
+      console.warn(JSON.stringify({ level: 'warn', route: '/webhooks/github', msg: 'repo rejected by allowlist' }));
       return Response.json({ ok: false, error: 'Repository not allowed' }, { status: 403 });
     }
 
     const event = request.headers.get('x-github-event') ?? 'unknown';
     const deliveryId = request.headers.get('x-github-delivery') ?? crypto.randomUUID();
+    try { checkPayload(repo, { payload, event, deliveryId }); } catch {
+      return Response.json({ ok: false, error: 'Repository isolation check failed' }, { status: 403 });
+    }
     const stub = env.REPO_ROUTER.getByName(repo);
     const result = await stub.processDelivery({
       event,
@@ -220,7 +224,7 @@ export async function handleWorkerFetch(
       return Response.json({ ok: false, error: 'Invalid JSON payload' }, { status: 400 });
     }
 
-    const repoRaw = typeof payload.repo === 'string' ? payload.repo.toLowerCase() : 'ryanhelms/northstar';
+    const repoRaw = typeof payload.repo === 'string' ? payload.repo.toLowerCase() : '';
     if (!allowedRepos.has(repoRaw)) {
       return Response.json({ ok: false, error: 'Repository not allowed' }, { status: 403 });
     }
@@ -233,6 +237,9 @@ export async function handleWorkerFetch(
       request.headers.get('x-agent-messaging-delivery') ??
       request.headers.get('x-agent-bus-delivery') ??
       crypto.randomUUID();
+    try { checkPayload(repoRaw, { payload, event, deliveryId }); } catch {
+      return Response.json({ ok: false, error: 'Repository isolation check failed' }, { status: 403 });
+    }
     const stub = env.REPO_ROUTER.getByName(repoRaw);
     const recorded = await stub.recordAgentBusEvent({
       deliveryId,

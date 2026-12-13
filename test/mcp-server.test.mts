@@ -1,7 +1,10 @@
+import { useSyntheticWorkspace } from './synthetic-workspace.mts';
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { handleRpc, serveMcp } from '../lib/runtime/mcp-server.mts';
+
+useSyntheticWorkspace();
 
 test('MCP initialize, resources, tools/list, and northstar_webhook_route adhere to JSON-RPC 2.0', async () => {
   const init = await handleRpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25' } });
@@ -30,7 +33,7 @@ test('MCP initialize, resources, tools/list, and northstar_webhook_route adhere 
         delivery_id: 'mcp-test-1',
         payload: {
           action: 'published',
-          repository: { full_name: 'ryanhelms/northstar' },
+          repository: { full_name: 'acme/widget' },
           sender: { login: 'ryanhelms', type: 'User' },
           release: { tag_name: 'v0.1.0' },
         },

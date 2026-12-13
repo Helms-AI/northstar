@@ -1,3 +1,4 @@
+import { repositoryRoom } from './repository-isolation.mts';
 // Browser-Native / Cloudflare-Worker-Native Event-Driven Webhook Processor &
 // Content-Based Router (EIP: Channel Adapter, Envelope Wrapper, Idempotent Receiver,
 // Message Filter, Content-Based Router, Recipient List, Aggregator, Dead Letter Channel).
@@ -243,7 +244,7 @@ function extractContext(req: IncomingWebhookRequest): NormalizedWebhookContext {
   const payload = req.payload;
   const repoObj = asRecord(payload.repository);
   const senderObj = asRecord(payload.sender);
-  const repo = typeof repoObj.full_name === 'string' ? repoObj.full_name : 'owner/repo';
+  const repo = typeof repoObj.full_name === 'string' ? repoObj.full_name : '';
   const repoShort = repo.split('/').pop() ?? 'repo';
   const actor = typeof senderObj.login === 'string' ? senderObj.login : 'unknown';
   const senderType = typeof senderObj.type === 'string' ? senderObj.type : '';
@@ -296,7 +297,7 @@ const TrajectoryWikiEditedRule: WebhookRuleStrategy = {
         priority: 'immediate',
         autonomyMode: 'full-auto',
         repo: ctx.repo,
-        agentBusRoom: `roadmap-${ctx.repoShort}`,
+        agentBusRoom: repositoryRoom(ctx.repo),
         reason: `Human (${ctx.actor}) updated /wiki/Trajectory — alerting live peers.`,
       },
       {
@@ -379,7 +380,7 @@ const HumanPinLabelRule: WebhookRuleStrategy = {
         autonomyMode: 'full-auto',
         repo: ctx.repo,
         stepId,
-        agentBusRoom: `roadmap-${ctx.repoShort}`,
+        agentBusRoom: repositoryRoom(ctx.repo),
         reason: `Broadcast human_pin update (${labelName}) for ${stepId ?? 'issue'} to subscribed agents.`,
       },
     ];
@@ -535,7 +536,7 @@ const ReleasePublishedRule: WebhookRuleStrategy = {
         priority: 'immediate',
         autonomyMode: 'full-auto',
         repo: ctx.repo,
-        agentBusRoom: `roadmap-${ctx.repoShort}`,
+        agentBusRoom: repositoryRoom(ctx.repo),
         reason: `Notify live Claude/Codex/Antigravity peers of release ${tag}.`,
       },
       {
@@ -677,8 +678,12 @@ export class WebhookProcessor {
       }
     }
 
+    if (!ctx.repo) {
+      return { ok: false, accepted: false, duplicate: false, filteredBotLoop: false,
+        ruleMatched: 'missing-repository', envelope, dispatches: [] };
+    }
     // Stage 2: Idempotent Receiver deduplication
-    if (!this.#dedupe.recordIfNew(req.deliveryId)) {
+    if (!this.#dedupe.recordIfNew(ctx.repo.toLowerCase() + ':' + req.deliveryId)) {
       return {
         ok: true,
         accepted: false,

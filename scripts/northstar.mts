@@ -2,6 +2,8 @@
 // Unified strict TypeScript CLI and MCP stdio entrypoint for Northstar.
 // Runs natively on Node 22.18+ / Node 24+ with zero runtime dependencies.
 
+import { checkPayload, ISOLATION_ERROR, requireIsolation } from '../lib/core/repository-isolation.mts';
+import { workspaceRepo, workspacePath } from '../lib/runtime/workspace.mts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseRegistryMarkdown } from '../lib/core/registry-codec.mts';
@@ -51,13 +53,16 @@ function parseFlags(argv: readonly string[]): { readonly positionals: string[]; 
 }
 
 function loadRegistryFile(filePath: string): RoadmapRegistry {
-  const abs = path.resolve(filePath);
+  const abs = workspacePath(filePath);
   const raw = fs.readFileSync(abs, 'utf8');
+  checkPayload(workspaceRepo(), raw);
   if (abs.endsWith('.json')) {
     const parsed = JSON.parse(raw) as RoadmapRegistryInput;
+    requireIsolation(typeof parsed?.repo === 'string');
+    checkPayload(workspaceRepo(), parsed);
     return {
       schema_version: parsed.schema_version ?? 1,
-      repo: parsed.repo ?? 'owner/repo',
+      repo: parsed.repo,
       last_run_at: parsed.last_run_at ?? new Date().toISOString(),
       last_analyzed_sha: parsed.last_analyzed_sha ?? null,
       autonomy_mode: parsed.autonomy_mode ?? DEFAULT_AUTONOMY_MODE,
@@ -65,7 +70,9 @@ function loadRegistryFile(filePath: string): RoadmapRegistry {
       steps: (parsed.steps ?? []).map((s) => normalizeStep(s)),
     };
   }
-  return parseRegistryMarkdown(raw);
+  const registry = parseRegistryMarkdown(raw);
+  checkPayload(workspaceRepo(), registry);
+  return registry;
 }
 
 function printHelp(): void {
@@ -104,7 +111,7 @@ async function main(): Promise<void> {
 
   if (cmd === 'extension') {
     const spoolPath =
-      typeof flags.spool === 'string' ? path.resolve(flags.spool) : process.env.NORTHSTAR_EXTENSION_SPOOL || undefined;
+      typeof flags.spool === 'string' ? flags.spool : process.env.NORTHSTAR_EXTENSION_SPOOL || undefined;
     await serveAgentBusExtension(process.stdin, process.stdout, { spoolPath });
     return;
   }
@@ -151,6 +158,12 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (['init', 'sync', 'validate', 'render', 'swarm-statement', 'webhook-route'].includes(cmd ?? '')) {
+    const repo = workspaceRepo(typeof flags['repo-path'] === 'string' ? flags['repo-path'] : process.cwd(),
+      typeof flags.repo === 'string' ? flags.repo : null);
+    checkPayload(repo, [flags.focus, flags.vision, flags.project]);
+  }
+
   if (cmd === 'init') {
     const wikiMode = parseWikiMode();
     if (!wikiMode) return;
@@ -160,7 +173,7 @@ async function main(): Promise<void> {
       return;
     }
     const trajectory =
-      typeof flags.trajectory === 'string' ? fs.readFileSync(path.resolve(flags.trajectory), 'utf8') : undefined;
+      typeof flags.trajectory === 'string' ? fs.readFileSync(workspacePath(flags.trajectory), 'utf8') : undefined;
     const result = runtime.initRepository({
       projectNumber,
       allowPartial: flags['allow-partial'] === true,
@@ -233,7 +246,9 @@ async function main(): Promise<void> {
       return;
     }
     if (typeof flags['out-dir'] === 'string') {
-      const outDir = path.resolve(flags['out-dir']);
+      const outDir = workspacePath(flags['out-dir']);
+      checkPayload(workspaceRepo(), rendered.files);
+      for (const name of Object.keys(rendered.files)) workspacePath(path.join(outDir, name));
       fs.mkdirSync(outDir, { recursive: true });
       for (const [name, content] of Object.entries(rendered.files)) {
         fs.writeFileSync(path.join(outDir, name), content, 'utf8');
@@ -255,7 +270,7 @@ async function main(): Promise<void> {
     }
     const reg = loadRegistryFile(flags.file);
     const trajectory =
-      typeof flags.trajectory === 'string' ? fs.readFileSync(path.resolve(flags.trajectory), 'utf8') : undefined;
+      typeof flags.trajectory === 'string' ? fs.readFileSync(workspacePath(flags.trajectory), 'utf8') : undefined;
     const result = runtime.syncAllSurfaces({
       repoPath: typeof flags['repo-path'] === 'string' ? path.resolve(flags['repo-path']) : process.cwd(),
       repo: typeof flags.repo === 'string' ? flags.repo : reg.repo,
@@ -276,7 +291,7 @@ async function main(): Promise<void> {
 
   if (cmd === 'swarm-statement') {
     const bundle = runtime.core.buildSwarmBundle({
-      repo: typeof flags.repo === 'string' ? flags.repo : 'auto-detect',
+      repo: workspaceRepo(),
       autonomyMode: (typeof flags.mode === 'string' ? flags.mode : DEFAULT_AUTONOMY_MODE) as AutonomyMode,
       peerMode: (typeof flags['peer-mode'] === 'string' ? flags['peer-mode'] : DEFAULT_PEER_MODE) as PeerMode,
       focusPrompt: typeof flags.focus === 'string' ? flags.focus : undefined,
@@ -293,8 +308,9 @@ async function main(): Promise<void> {
       process.exitCode = 1;
       return;
     }
-    const rawBody = fs.readFileSync(path.resolve(flags.file), 'utf8');
+    const rawBody = fs.readFileSync(workspacePath(flags.file), 'utf8');
     const payload = JSON.parse(rawBody) as Record<string, unknown>;
+    checkPayload(workspaceRepo(), payload);
     const decision = await runtime.core.routeWebhook({
       event: flags.event,
       deliveryId: typeof flags['delivery-id'] === 'string' ? flags['delivery-id'] : `cli-${Date.now()}`,
@@ -309,7 +325,7 @@ async function main(): Promise<void> {
   if (cmd === 'template') {
     const kind = positionals[1];
     if (kind === 'trajectory') {
-      console.log(renderTrajectoryTemplate({ repo: typeof flags.repo === 'string' ? flags.repo : 'owner/repo' }));
+      console.log(renderTrajectoryTemplate({ repo: workspaceRepo(process.cwd(), typeof flags.repo === 'string' ? flags.repo : null) }));
     } else if (kind === 'sidebar') {
       console.log(renderSidebar());
     } else if (kind === 'labels') {
@@ -327,6 +343,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((err: unknown) => {
-  console.error(err instanceof Error ? err.stack || err.message : String(err));
+  console.error(err instanceof Error && err.message === ISOLATION_ERROR ? ISOLATION_ERROR : 'Northstar operation failed. Check inputs and access.');
   process.exitCode = 1;
 });

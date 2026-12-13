@@ -180,7 +180,7 @@ export function checkRepository(repo: RepositoryFeatures, options: CheckOptions,
     } else if (projects.linked !== null) {
       const open = projects.linked.filter((p) => !p.closed);
       const eligible = open.filter((p) => {
-        const projectPath = /^https:\/\/[^/]+\/(?:users|orgs)\/([^/]+)\/projects\/(\d+)\/?$/i.exec(p.url);
+        const projectPath = /^https:\/\/github\.com\/(?:users|orgs)\/([^/]+)\/projects\/(\d+)\/?$/i.exec(p.url);
         return p.viewerCanUpdate && !(repo.isPrivate && p.public) &&
           projectPath?.[1]?.toLowerCase() === repo.owner.toLowerCase() && projectPath?.[2] === String(p.number);
       });

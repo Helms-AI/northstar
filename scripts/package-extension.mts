@@ -130,7 +130,7 @@ export function buildExtensionPackage(options: {
         command: 'node' as const,
         min_version: '22.18.0',
         entrypoint,
-        args: ['extension', '--spool', '${EXTENSION_DATA_DIR}/spool.json'],
+        args: ['extension', '--spool', 'auto'],
       },
       capabilities: {
         replicate: true,
