@@ -6,6 +6,7 @@
 //   - GitHub Wiki (`/wiki/*`) is an optional reconciled projection with one human inbound path (`Trajectory.md`).
 //   - Durable projection metadata is stored in Wiki Git commit trailers (`Northstar-Source: <branch-sha>`).
 
+import { renderWikiLinks } from './wiki-links.mts';
 import { renderSidebar } from './renderers.mts';
 import {
   DEFAULT_ROADMAP_BRANCH,
@@ -156,7 +157,8 @@ export function planReconcile(input: ReconcileInput): ReconcilePlan {
   let importTrajectory: string | null = null;
 
   const trajFile = STANDARD_WIKI_FILES.trajectory;
-  const bTraj = input.branchPages[trajFile];
+  const sourceTraj = input.branchPages[trajFile];
+  const bTraj = sourceTraj === undefined ? undefined : renderWikiLinks(sourceTraj);
   const wTraj = input.wikiPages[trajFile];
   const baseTraj = input.baselinePages?.[trajFile];
 
@@ -184,14 +186,18 @@ export function planReconcile(input: ReconcileInput): ReconcilePlan {
         importTrajectory = wTraj;
       }
     } else if (bTraj !== undefined && wTraj !== undefined) {
-      if (baseTraj === undefined) {
+      // Older projections copied branch destinations literally. Compare the branch
+      // in Wiki form, but compare human edits to the exact last published bytes.
+      if (wTraj === sourceTraj || wTraj === baseTraj) {
+        publishFiles[trajFile] = bTraj;
+      } else if (baseTraj === undefined) {
         conflicts.push({
           page: trajFile,
           reason: 'untracked-wiki-trajectory',
           branchRevision: input.branchRevision,
           wikiRevision: input.wikiRevision,
         });
-      } else if (bTraj === baseTraj && wTraj !== baseTraj) {
+      } else if (bTraj === renderWikiLinks(baseTraj)) {
         if (input.trajectoryValid === false) {
           conflicts.push({
             page: trajFile,
@@ -202,8 +208,6 @@ export function planReconcile(input: ReconcileInput): ReconcilePlan {
         } else {
           importTrajectory = wTraj;
         }
-      } else if (wTraj === baseTraj && bTraj !== baseTraj) {
-        publishFiles[trajFile] = bTraj;
       } else {
         conflicts.push({
           page: trajFile,
@@ -232,11 +236,10 @@ export function planReconcile(input: ReconcileInput): ReconcilePlan {
     if (bVal === undefined) continue;
     const wVal = input.wikiPages[page];
     const baseVal = input.baselinePages?.[page];
-    if (wVal === bVal) continue;
-    if (wVal === undefined) {
-      publishFiles[page] = bVal;
-    } else if (baseVal !== undefined && wVal === baseVal) {
-      publishFiles[page] = bVal;
+    const projected = renderWikiLinks(bVal);
+    if (wVal === projected) continue;
+    if (wVal === undefined || wVal === baseVal || (baseVal === undefined && wVal === bVal)) {
+      publishFiles[page] = projected;
     } else {
       drift.push({ page, wikiRevision: input.wikiRevision });
     }

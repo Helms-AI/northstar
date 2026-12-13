@@ -340,7 +340,7 @@ test('first-page appearance triggers projection preserving Home.md, consecutive 
     // Day-0 branch bootstrap before Wiki exists
     const boot = fx.service.bootstrap(fx.repoTarget, {
       trajectory: '# Trajectory\n\n## Ultimate Vision\nShip v1.\n',
-      renderInitialBundle: ({ registry }) => fx.core.renderWikiBundle(registry ?? createEmptyRegistry(fx.repoTarget.repo)),
+      renderInitialBundle: ({ registry }) => fx.core.renderWikiBundle(registry ?? createEmptyRegistry(fx.repoTarget.repo), { links: 'file' }),
     });
     assert.equal(boot.ok, true);
     assert.equal(boot.storage.wikiState, 'uninitialized');
@@ -364,6 +364,15 @@ test('first-page appearance triggers projection preserving Home.md, consecutive 
     const wikiAll = wikiCheckStore.readSnapshot('refs/heads/master', { onlyManagedPaths: false });
     assert.equal(wikiAll.pages['Home.md'], homeContent, 'Home.md must remain byte-identical');
     assert.equal(wikiAll.pages['Trajectory.md'], '# Trajectory\n\n## Ultimate Vision\nShip v1.\n');
+
+    const branch = fx.service.probeStatus(fx.repoTarget);
+    assert.equal(branch.revision, boot.storage.canonicalSha);
+    assert.ok(branch.pages['Roadmap.md']?.includes('[Trajectory](Trajectory.md)'));
+    assert.ok(wikiAll.pages['Roadmap.md']?.includes('[Trajectory](Trajectory)'));
+    assert.ok(wikiAll.pages['Roadmap.md']?.includes('[Roadmap-Registry](Roadmap-Registry)'));
+    for (const page of ['Roadmap-Ideas.md', 'Roadmap-Registry.md']) {
+      assert.ok(wikiAll.pages[page]?.includes('[Roadmap](Roadmap)'));
+    }
 
     // Second reconcile is a strict zero-diff no-op
     const rec2 = fx.service.reconcile(fx.repoTarget);

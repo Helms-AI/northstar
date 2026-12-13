@@ -2,6 +2,7 @@
 
 ## 2026-12-13
 
+- Version 0.5.2 fixes [inline Wiki navigation](architecture/wiki-contract.md#canonical-pages--ownership-rules) for roadmaps originally published with branch links.
 - Version 0.5.1 skips [Wiki setup](architecture/wiki-contract.md#first-wiki-page) for private repositories on GitHub Free.
 - Version 0.5.0 adds [GitHub preflight checks and project selection](reference/mcp-and-cli.md#github-preflight). Full sync can add newly created issues to the selected project.
 - Updated the [setup workflow](architecture/wiki-contract.md#first-wiki-page) and [swarm procedure](architecture/tri-agent-swarm.md#before-a-run) to ask about all setup gaps together and recheck before writing.

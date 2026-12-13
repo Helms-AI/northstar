@@ -3,7 +3,7 @@
 // Zero Node.js host imports — executes identically in browsers, Workers, and Node 24+.
 
 export const SCHEMA_VERSION = 1 as const;
-export const CORE_VERSION = '0.5.1' as const;
+export const CORE_VERSION = '0.5.2' as const;
 
 export const DEFAULT_ROADMAP_BRANCH = 'northstar-roadmap' as const;
 export const DEFAULT_ROADMAP_REF = 'refs/heads/northstar-roadmap' as const;

@@ -5,9 +5,9 @@ description: Single-authority canonical storage on refs/heads/northstar-roadmap 
 status: stable
 tags: [architecture, github-wiki, trajectory, roadmap, storage]
 generated:
-  by: northstar/0.5.1
-  at: "2026-12-13T05:34:00Z"
-stale_after: "2027-06-11T05:34:00Z"
+  by: northstar/0.5.2
+  at: "2026-12-13T05:46:00Z"
+stale_after: "2027-06-11T05:46:00Z"
 ---
 
 # Universal GitHub Wiki & Storage Contract
@@ -26,7 +26,7 @@ Northstar stores the roadmap on a dedicated branch. A GitHub wiki can mirror tha
 
 ## Canonical Pages & Ownership Rules
 
-Local renders and explicit `--wiki off` runs use relative `.md` links between generated pages. Wiki navigation uses page names without extensions. Northstar preserves custom sidebar links outside its managed block.
+Local renders and explicit `--wiki off` runs use relative `.md` links between generated pages. When publishing to the Wiki, Northstar converts relative links to standard roadmap pages and Home into page names without the `.md` suffix. The Wiki copy preserves anchors, external links, code samples and the fenced registry. The original branch files stay intact. Reconciliation compares the rendered Wiki copy with the last publication to distinguish link changes from human edits. Northstar preserves custom sidebar links outside its managed block.
 
 When a configured data scanner fails, Northstar blocks the write and identifies the unavailable provider if its ID is safe to display. Check that the provider starts and responds at its registered path, including through symlinks. Retry after restoring it. The diagnostic omits raw provider errors and scanned text.
 

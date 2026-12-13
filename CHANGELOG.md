@@ -2,6 +2,12 @@
 
 All notable changes to `northstar` will be documented in this file.
 
+## [0.5.2] - 2026-12-13
+
+### Fixed
+
+- Inline links between roadmap pages open the rendered GitHub Wiki pages. Reconcile an existing Wiki once to update its links without changing branch files.
+
 ## [0.5.1] - 2026-12-13
 
 ### Fixed

@@ -1,7 +1,7 @@
 {
   "name": "northstar",
   "displayName": "Northstar",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "headline": "Autonomous tri-agent roadmaps, trajectories & webhook routing",
   "summary": "Continuously evolve every repository's roadmap using Antigravity, Claude Code, and Codex — backed by standard GitHub Wikis, Mermaid dependency DAGs, Issues, Discussions, Milestones, Projects v2, and an event-driven EIP webhook router.",
   "marketplace": "ryanhelms/marketplace",
@@ -118,6 +118,11 @@
     }
   ],
   "releases": [
+    {
+      "version": "0.5.2",
+      "date": "2026-12-13",
+      "summary": "Inline links between roadmap pages open the rendered GitHub Wiki pages. Reconcile an existing Wiki once to update its links without changing branch files."
+    },
     {
       "version": "0.5.1",
       "date": "2026-12-13",

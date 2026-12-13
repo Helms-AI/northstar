@@ -1,6 +1,6 @@
 {
   "name": "northstar",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "private": true,
   "type": "module",
   "description": "Autonomous tri-agent (Antigravity, Claude Code, Codex) roadmap and trajectory system backed by GitHub Wikis, Issues, Discussions, Milestones, Projects v2, and an event-driven EIP webhook router.",
