@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { RoadmapCoreFacade } from '../lib/core/facade.mts';
 import { scanPayloadMap, scanTextForLeaks } from '../lib/core/pipeline.mts';
 import { parseRegistryMarkdown, parseTrajectoryNorthStars, renderRegistryMarkdown } from '../lib/core/registry-codec.mts';
 import {
@@ -11,6 +12,20 @@ import {
   renderSidebar,
   renderTrajectoryTemplate,
 } from '../lib/core/renderers.mts';
+
+test('file navigation targets real Markdown pages without rewriting user links or Wiki navigation', () => {
+  const facade = new RoadmapCoreFacade();
+  const existingSidebar = '[Custom](Roadmap)';
+  const { files } = facade.renderWikiBundle({}, { links: 'file', existingSidebar });
+  const pages = { ...files, 'Trajectory.md': renderTrajectoryTemplate({ links: 'file' }) };
+  const links = Object.values(pages).flatMap((page) =>
+    Array.from(page.replace(existingSidebar, '').matchAll(/\]\(([^)]+)\)/g), (match) => match[1]),
+  );
+  assert.ok(links.length >= 10);
+  for (const href of links) assert.ok(href && Object.hasOwn(pages, href), href);
+  assert.ok(files['_Sidebar.md']?.includes(existingSidebar));
+  assert.match(facade.renderWikiBundle({}).files['Roadmap.md'] ?? '', /\]\(Trajectory\)/);
+});
 
 test('Roadmap-Registry.md YAML codec and Trajectory North Star parser round-trip faithfully', () => {
   const original = {
@@ -69,6 +84,29 @@ test('Roadmap-Registry.md YAML codec and Trajectory North Star parser round-trip
   const parsedNs = parseTrajectoryNorthStars(traj);
   assert.equal(parsedNs[0]?.id, 'NS-1');
   assert.equal(parsedNs[0]?.title, 'Universal Wiki Compass');
+});
+
+test('Trajectory objectives preserve internal colons and stop at an empty outcome', () => {
+  const trajectory = renderTrajectoryTemplate({
+    northStars: [
+      { id: 'NS-1', title: 'Launch: automate publishing', outcome: 'First channel: live.' },
+      { id: 'NS-2', title: 'Retain control', outcome: '' },
+      { id: 'NS-3', title: 'Approval', outcome: 'No late posts.' },
+    ],
+  });
+  assert.deepEqual(parseTrajectoryNorthStars(trajectory), [
+    { id: 'NS-1', title: 'Launch: automate publishing', outcome: 'First channel: live.' },
+    { id: 'NS-2', title: 'Retain control' },
+    { id: 'NS-3', title: 'Approval', outcome: 'No late posts.' },
+  ]);
+});
+
+test('Trajectory accepts a colon after the bold title without joining adjacent lines', () => {
+  const trajectory = '  - **NS-1 – Timing: UTC**:\r\n- **NS-2 - Review**: Ready for sign-off.\r\n';
+  assert.deepEqual(parseTrajectoryNorthStars(trajectory), [
+    { id: 'NS-1', title: 'Timing: UTC' },
+    { id: 'NS-2', title: 'Review', outcome: 'Ready for sign-off.' },
+  ]);
 });
 
 test('RENDERER_REGISTRY generates Roadmap DAG, Quadrant, Ideas, Issues, Discussions, Sidebar, Log, and Hygiene checks', () => {

@@ -5,9 +5,9 @@ description: Single-authority canonical storage on refs/heads/northstar-roadmap 
 status: stable
 tags: [architecture, github-wiki, trajectory, roadmap, storage]
 generated:
-  by: northstar/0.3.0
-  at: "2026-12-11T04:20:00Z"
-stale_after: "2027-06-09T00:00:00Z"
+  by: northstar/0.4.2
+  at: "2026-12-13T04:46:47Z"
+stale_after: "2027-06-11T04:46:47Z"
 ---
 
 # Universal GitHub Wiki & Storage Contract
@@ -26,6 +26,10 @@ Northstar uses a **Single-Authority Storage + Reconciled Wiki Projection** model
 
 ## Canonical Pages & Ownership Rules
 
+Local renders and explicit `--wiki off` runs use relative `.md` links between generated pages. Wiki navigation uses page names without extensions. Northstar preserves custom sidebar links outside its managed block.
+
+When a configured data scanner fails, Northstar blocks the write and identifies the unavailable provider if its ID is safe to display. Check that the provider starts and responds at its registered path, including through symlinks. Retry after restoring it. The diagnostic omits raw provider errors and scanned text.
+
 | File | URL Path | Owner | Reconciliation Policy |
 | :--- | :--- | :--- | :--- |
 | `_Sidebar.md` | *(sidebar)* | Shared (`<!-- northstar:begin -->`) | Preserves custom human Wiki links outside managed markers |
@@ -35,6 +39,14 @@ Northstar uses a **Single-Authority Storage + Reconciled Wiki Projection** model
 | `Roadmap-Ideas.md` | `/wiki/Roadmap-Ideas` | **Swarm + Human** | Trigger-gated `maybe-later` / `moonshot` parking lot, tri-agent debates, Trajectory proposals |
 | `Roadmap-Log.md` | `/wiki/Roadmap-Log` | **Swarm** (append-only) | Immutable dated ledger of every autonomous run |
 | `Home.md` & other pages | `/wiki/Home` | **Human** | Strictly outside Northstar's write set (preserved byte-for-byte) |
+
+## Writing North Star objectives
+
+Write one objective per line in `Trajectory.md`. A title can include a colon, as in `- **NS-1 — Delivery: regional rollout:** Reach three regions.` The title is `Delivery: regional rollout`. If you leave the outcome blank, Northstar keeps the next objective separate.
+
+## Reading the run log
+
+When a run omits its transport, `Roadmap-Log.md` shows `not recorded`. Check the [review verdict](../reference/taxonomy.md#readiness-and-review) on each step before attributing it to a swarm.
 
 ## Automating First-Page Wiki Projection
 

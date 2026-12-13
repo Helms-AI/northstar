@@ -6,6 +6,8 @@ import {
   createEmptyRegistry,
   isAutonomyMode,
   normalizeStep,
+  pageLink,
+  type PageLinkStyle,
   type NorthStarObjective,
   type RoadmapRegistry,
   type RoadmapRegistryInput,
@@ -176,13 +178,13 @@ export function serializeRegistryYaml(registry: RoadmapRegistry | RoadmapRegistr
   return `${lines.join('\n')}\n`;
 }
 
-export function renderRegistryMarkdown(registry: RoadmapRegistry | RoadmapRegistryInput): string {
+export function renderRegistryMarkdown(registry: RoadmapRegistry | RoadmapRegistryInput, links?: PageLinkStyle): string {
   const yaml = serializeRegistryYaml(registry);
   return [
     '# Roadmap Registry',
     '',
     '> Machine-parseable Single Source of Truth (SSOT) managed by **Northstar**.',
-    '> Visual diagrams and step cards in [Roadmap](Roadmap) are generated deterministically from this registry.',
+    `> Visual diagrams and step cards in [Roadmap](${pageLink('roadmap', links)}) are generated deterministically from this registry.`,
     '> Steps with `human_pin: true` are never downgraded or overwritten by autonomous swarm runs.',
     '',
     '```yaml',
@@ -350,11 +352,13 @@ export function parseRegistryMarkdown(markdown: string): RoadmapRegistry {
 
 export function parseTrajectoryNorthStars(trajectoryMarkdown = ''): NorthStarObjective[] {
   const results: NorthStarObjective[] = [];
-  const regex = /^\s*-\s+\*\*(NS-\d+)\s*[—–-]\s*([^*:]+?):?\*\*:?\s*(.*)$/gm;
+  // Each objective occupies one line. Only a colon adjacent to the closing bold marker is a separator.
+  const regex = /^[ \t]*-[ \t]+\*\*(NS-\d+)[ \t]*[—–-]([^*\r\n]+?):?\*\*:?(.*)$/gm;
   let match: RegExpExecArray | null;
   while ((match = regex.exec(trajectoryMarkdown)) !== null) {
     const id = (match[1] ?? '').trim();
     const title = (match[2] ?? '').trim();
+    if (!title) continue;
     const outcome = (match[3] ?? '').trim();
     results.push(outcome ? { id, title, outcome } : { id, title });
   }

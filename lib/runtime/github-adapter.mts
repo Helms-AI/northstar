@@ -496,7 +496,8 @@ export class NorthstarRuntimeFacade {
     const repo = detectRepo(repoPath, options.repo ?? null);
     if (!repo.ok) {
       return {
-        ok: true,
+        ok: false,
+        error: repo.error,
         version: CORE_VERSION,
         defaultAutonomyMode: DEFAULT_AUTONOMY_MODE,
         environment,
@@ -730,6 +731,7 @@ export class NorthstarRuntimeFacade {
           reg.north_stars = parsedNs;
         }
         const rendered = this.core.renderWikiBundle(reg, {
+          links: wikiMode === 'off' ? 'file' : 'wiki',
           existingSidebar,
           existingLog,
           transport: 'northstar init',
@@ -891,6 +893,7 @@ export class NorthstarRuntimeFacade {
 
     // 1. Render and commit canonical bundle to `refs/heads/northstar-roadmap` BEFORE any downstream GitHub mutations
     const initialRendered = this.core.renderWikiBundle(registry, {
+      links: wikiMode === 'off' ? 'file' : 'wiki',
       existingSidebar: existingSnap.pages[STANDARD_WIKI_FILES.sidebar],
       existingLog: existingSnap.pages[STANDARD_WIKI_FILES.log],
       delta: options.delta,
@@ -1058,6 +1061,7 @@ export class NorthstarRuntimeFacade {
     let finalStorage = saveRes.storage;
     if (backlinksChanged && shouldPush) {
       const updatedBundle = this.core.renderWikiBundle(registry, {
+        links: wikiMode === 'off' ? 'file' : 'wiki',
         existingSidebar: existingSnap.pages[STANDARD_WIKI_FILES.sidebar],
         existingLog: initialRendered.files[STANDARD_WIKI_FILES.log],
         delta: options.delta,

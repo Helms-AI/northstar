@@ -145,6 +145,24 @@ test('ValidationPipeline, analyzeGraph, and GoF Composite tree compute critical 
   assert.equal(composite.progressPercent(), 25);
 });
 
+test('a manual hold stays out of the ready list even when all prerequisites have shipped', () => {
+  const graph = analyzeGraph({
+    steps: [
+      { id: 'rm-001', title: 'Approve access', status: 'blocked', human_pin: true },
+      { id: 'rm-002', title: 'Connect account', status: 'ready', depends_on: ['rm-001'] },
+      { id: 'rm-003', title: 'Prepare assets', status: 'ready' },
+      { id: 'rm-004', title: 'Review completed', status: 'shipped' },
+      { id: 'rm-005', title: 'Await consent', status: 'blocked', depends_on: ['rm-004'] },
+    ],
+  });
+  assert.deepEqual(graph.unblocked, ['rm-003']);
+  assert.deepEqual(graph.blockedDetails.map(step => [step.id, step.waiting_on]), [
+    ['rm-001', []],
+    ['rm-002', ['rm-001']],
+    ['rm-005', []],
+  ]);
+});
+
 test('ValidationPipeline detects cycles, unknown references, invalid IDs, and missing revisit triggers', () => {
   const reg = sampleRegistry();
   reg.steps[0]!.depends_on = ['rm-003'];

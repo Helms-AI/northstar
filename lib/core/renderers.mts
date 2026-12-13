@@ -10,6 +10,8 @@ import {
   DEFAULT_PROMOTE_TIERS,
   HORIZONS,
   normalizeStep,
+  pageLink,
+  type PageLinkStyle,
   type AutonomyMode,
   type GraphAnalysis,
   type MergeDelta,
@@ -85,6 +87,7 @@ export interface ArtifactRendererStrategy<TInput> {
 }
 
 export interface RoadmapRenderInput {
+  readonly links?: PageLinkStyle | undefined;
   readonly registry: RoadmapRegistry | RoadmapRegistryInput;
   readonly analysis?: GraphAnalysis | undefined;
   readonly delta?: Partial<MergeDelta> | undefined;
@@ -93,6 +96,7 @@ export interface RoadmapRenderInput {
 }
 
 export interface IdeasRenderInput {
+  readonly links?: PageLinkStyle | undefined;
   readonly registry: RoadmapRegistry | RoadmapRegistryInput;
   readonly debates?: readonly { readonly topic: string; readonly summary: string }[] | undefined;
   readonly trajectoryProposals?: readonly string[] | undefined;
@@ -100,6 +104,7 @@ export interface IdeasRenderInput {
 }
 
 export interface TrajectoryTemplateInput {
+  readonly links?: PageLinkStyle | undefined;
   readonly repo?: string | undefined;
   readonly vision?: string | undefined;
   readonly northStars?: readonly NorthStarObjective[] | undefined;
@@ -122,15 +127,15 @@ export interface SwarmStatementInput {
 export class SidebarRendererStrategy implements ArtifactRendererStrategy<string | undefined> {
   readonly kind = 'sidebar' as const;
 
-  render(existingContent = ''): string {
+  render(existingContent = '', links?: PageLinkStyle): string {
     const managed = [
       SIDEBAR_BEGIN,
       '### Northstar Compass',
-      '- [Trajectory (North Star)](Trajectory)',
-      '- [Living Roadmap](Roadmap)',
-      '- [Idea Bank & Debates](Roadmap-Ideas)',
-      '- [Roadmap Registry (SSOT)](Roadmap-Registry)',
-      '- [Swarm Run Log](Roadmap-Log)',
+      `- [Trajectory (North Star)](${pageLink('trajectory', links)})`,
+      `- [Living Roadmap](${pageLink('roadmap', links)})`,
+      `- [Idea Bank & Debates](${pageLink('ideas', links)})`,
+      `- [Roadmap Registry (SSOT)](${pageLink('registry', links)})`,
+      `- [Swarm Run Log](${pageLink('log', links)})`,
       SIDEBAR_END,
     ].join('\n');
 
@@ -182,7 +187,7 @@ export class TrajectoryTemplateRendererStrategy implements ArtifactRendererStrat
     return [
       `# Repository Trajectory — \`${repo}\``,
       '',
-      '> **Human-owned North Star document.** Autonomous Northstar swarms read this page as their supreme compass and never overwrite it silently. Swarms may propose trajectory edits via [Idea Bank & Debates](Roadmap-Ideas) or GitHub Discussions.',
+      `> **Human-owned North Star document.** Swarms may propose edits via [Idea Bank & Debates](${pageLink('ideas', input.links)}) or GitHub Discussions.`,
       '',
       '## Ultimate Vision',
       '',
@@ -373,7 +378,7 @@ export class RoadmapMarkdownRendererStrategy implements ArtifactRendererStrategy
     const lines: string[] = [
       `# Living Roadmap — \`${repo}\``,
       '',
-      `> Generated deterministically by **Northstar v${CORE_VERSION}** from [Trajectory](Trajectory) and [Roadmap-Registry](Roadmap-Registry).`,
+      `> Generated deterministically by **Northstar v${CORE_VERSION}** from [Trajectory](${pageLink('trajectory', input.links)}) and [Roadmap-Registry](${pageLink('registry', input.links)}).`,
       `> **Last run:** \`${registry.last_run_at ?? new Date().toISOString()}\` · **Analyzed SHA:** \`${registry.last_analyzed_sha ?? 'uninitialized'}\` · **Autonomy:** \`${registry.autonomy_mode ?? DEFAULT_AUTONOMY_MODE}\`${runMeta.transport ? ` · **Peers:** \`${runMeta.transport}\`` : ''}`,
       '',
       '## North Star Scorecard',
@@ -381,7 +386,7 @@ export class RoadmapMarkdownRendererStrategy implements ArtifactRendererStrategy
     ];
 
     if (analysis.scorecard.length === 0) {
-      lines.push('_Define North Star objectives (`NS-1`, `NS-2`, ...) in [Trajectory](Trajectory) to populate the scorecard._', '');
+      lines.push(`_Define North Star objectives in [Trajectory](${pageLink('trajectory', input.links)}) to populate the scorecard._`, '');
     } else {
       lines.push('| North Star | Objective | Progress | Shipped / Total | Active | Blocked | Health |');
       lines.push('| :--- | :--- | :---: | :---: | :---: | :---: | :---: |');
@@ -519,7 +524,7 @@ export class IdeasMarkdownRendererStrategy implements ArtifactRendererStrategy<I
     const lines: string[] = [
       `# Idea Bank, Brainstorms & Debates — \`${input.registry.repo ?? 'owner/repo'}\``,
       '',
-      '> Speculative `maybe-later`, `moonshot`, and raw brainstorm items live here (and in GitHub Discussions) until promoted to [Roadmap](Roadmap).',
+      `> Deferred ideas live here until promoted to [Roadmap](${pageLink('roadmap', input.links)}).`,
       '> **Steer with zero YAML edits:** react `🚀` on a linked GitHub Discussion to promote, `🤔` to keep deferred, or `👎` to reject into Non-Goals.',
       '',
       '## Trigger-Gated Parking Lot (`maybe-later` / `moonshot` / `parked`)',
@@ -767,7 +772,7 @@ export function prependLogEntry(
   const block = [
     `## ${date} — \`${entry.sha ?? 'manual'}\` (${entry.autonomyMode ?? DEFAULT_AUTONOMY_MODE})`,
     '',
-    `- **Transport:** ${entry.transport ?? 'hybrid (Antigravity + Claude + Codex)'}`,
+    `- **Transport:** ${entry.transport ?? 'not recorded'}`,
     entry.focus ? `- **Focus:** ${entry.focus}` : null,
     entry.shipped?.length ? `- **Verified Shipped:** ${entry.shipped.join(', ')}` : null,
     entry.added?.length ? `- **Added:** ${entry.added.join(', ')}` : null,
@@ -806,7 +811,7 @@ export const RENDERER_REGISTRY = Object.freeze({
 });
 
 // Ergonomic facade helper functions backed by RENDERER_REGISTRY
-export const renderSidebar = (existing?: string): string => RENDERER_REGISTRY.sidebar.render(existing);
+export const renderSidebar = (existing?: string, links?: PageLinkStyle): string => RENDERER_REGISTRY.sidebar.render(existing, links);
 export const renderTrajectoryTemplate = (input?: TrajectoryTemplateInput): string => RENDERER_REGISTRY.trajectory.render(input);
 export const renderMasterDagMermaid = (registry: RoadmapRegistry | RoadmapRegistryInput, analysis: GraphAnalysis): string =>
   RENDERER_REGISTRY.mermaidDag.render({ registry, analysis });

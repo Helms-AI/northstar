@@ -2,6 +2,17 @@
 
 All notable changes to `northstar` will be documented in this file.
 
+## [0.4.2] - 2026-12-12
+
+### Fixed
+
+- Steps marked `blocked` stay off the ready list even after all dependencies ship.
+- The `status` command exits with code 1 when repository lookup fails.
+- Northstar preserves colons in North Star titles and reads the next objective separately when an outcome is blank.
+- Steps without a verdict show `unreviewed`. The run log shows `not recorded` when the transport is missing.
+- Local renders and `--wiki off` roadmaps link to the actual Markdown files. Custom sidebar links stay intact.
+- Storage reports unavailable scanners separately from detected secrets and continues to block writes in both cases.
+
 ## [0.4.1] - 2026-12-12
 
 - The extension package and website now identify Helms-AI/northstar as their source repository.

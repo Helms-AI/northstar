@@ -5,9 +5,9 @@ description: Complete reference for Northstar MCP server tools, subscribable res
 status: stable
 tags: [reference, mcp, cli, tools]
 generated:
-  by: northstar/0.4.0
-  at: "2026-12-11T13:30:00Z"
-stale_after: "2027-06-09T00:00:00Z"
+  by: northstar/0.4.2
+  at: "2026-12-13T04:46:47Z"
+stale_after: "2027-06-11T04:46:47Z"
 ---
 
 # MCP Tools & CLI Reference
@@ -30,6 +30,10 @@ All tools run via the zero-dependency strict TypeScript MCP stdio server (`node 
 | `northstar_swarm_statement` | `swarm-statement` | Emit customized Antigravity `/swarm` statement and Claude/Codex/Antigravity Round 1–2 prompts |
 | `northstar_webhook_route` | `webhook-route --event <e> --file <p>` | Route incoming GitHub Webhooks through the EIP Content-Based Router |
 | *(SPI Provider)* | `spi-provider` / `spi-register` | Serve `context-provider@1` (`collect`, `spi.ping`) over NDJSON stdio and register provider descriptor in `$HARNESS_SPI_HOME` |
+
+## Repository lookup failures
+
+If Northstar cannot identify or access the repository, `northstar_status` returns `ok: false` with the lookup error. The CLI prints the JSON result and exits with code 1. Check the repository name and GitHub access before retrying.
 
 ## MCP Resources
 

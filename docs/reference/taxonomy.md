@@ -5,9 +5,9 @@ description: Orthogonal tiers, statuses, horizons, metadata fields, and standard
 status: stable
 tags: [reference, taxonomy, labels, metadata]
 generated:
-  by: northstar/0.1.0
-  at: "2026-12-11T01:45:00Z"
-stale_after: "2027-06-09T00:00:00Z"
+  by: northstar/0.4.2
+  at: "2026-12-13T04:46:47Z"
+stale_after: "2027-06-11T04:46:47Z"
 ---
 
 # Step Taxonomy & GitHub Labels
@@ -28,6 +28,12 @@ Every step in `Roadmap-Registry.md` uses a lowercase `rm-NNN` identifier (avoidi
 - **Statuses:** `idea` · `proposed` · `ready` · `in-progress` · `blocked` · `shipped` · `parked` · `superseded`
 - **Horizons:** `horizon:now` · `horizon:next` · `horizon:later` · `horizon:someday`
 - **Human Steering (`human_pin: true`):** Editing any `tier:*`, `horizon:*`, or `status:*` label on a linked GitHub Issue—or reacting `🚀`/`👎` on a Northstar Discussion—sets `human_pin: true` so autonomous swarms never overwrite your priority decisions.
+
+## Readiness and review
+
+The **Ready / Unblocked Now** list includes `ready` and `proposed` steps with no unmet dependencies. A step marked `blocked` stays off the list even if its last dependency ships. Change its status when the blocker clears.
+
+The `consensus.verdict` field records review separately from readiness. Its values are `unreviewed`, `unanimous`, `majority` and `split-needs-human`. Northstar uses `unreviewed` when a step has no recorded verdict.
 
 ## Related Concepts
 

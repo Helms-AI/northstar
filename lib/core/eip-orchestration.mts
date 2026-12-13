@@ -327,7 +327,7 @@ export class ProposalAggregator {
         continue;
       }
 
-      let verdict: ConsensusVerdict = prop.consensus?.verdict ?? 'unanimous';
+      let verdict: ConsensusVerdict | undefined = prop.consensus?.verdict;
       if (voteValues.length > 0) {
         if (escalateCount > 0 || (endorseCount > 0 && rejectCount > 0)) {
           verdict = 'split-needs-human';
@@ -344,7 +344,7 @@ export class ProposalAggregator {
           ...prop,
           id,
           consensus: {
-            verdict,
+            verdict: verdict ?? 'unreviewed',
             claude: prop.consensus?.claude ?? '',
             codex: prop.consensus?.codex ?? '',
             antigravity: prop.consensus?.antigravity ?? '',
@@ -360,6 +360,15 @@ export class ProposalAggregator {
       const existing = byId.get(prop.id);
       if (!existing) continue;
 
+      if (prop.consensus || verdict !== undefined) {
+        existing.consensus = {
+          verdict: verdict ?? existing.consensus.verdict,
+          claude: prop.consensus?.claude || existing.consensus.claude,
+          codex: prop.consensus?.codex || existing.consensus.codex,
+          antigravity: prop.consensus?.antigravity || existing.consensus.antigravity,
+        };
+      }
+
       if (existing.human_pin) {
         const attemptedOverride =
           (prop.tier !== undefined && prop.tier !== existing.tier) ||
@@ -367,14 +376,6 @@ export class ProposalAggregator {
           (prop.status !== undefined && prop.status !== existing.status && action !== 'mark-shipped');
         if (attemptedOverride) skippedPinned.push(existing.id);
 
-        if (prop.consensus) {
-          existing.consensus = {
-            verdict: prop.consensus.verdict ?? existing.consensus.verdict,
-            claude: prop.consensus.claude || existing.consensus.claude,
-            codex: prop.consensus.codex || existing.consensus.codex,
-            antigravity: prop.consensus.antigravity || existing.consensus.antigravity,
-          };
-        }
         if (action === 'mark-shipped' && Array.isArray(prop.shipped_evidence) && prop.shipped_evidence.length > 0) {
           existing.status = 'shipped';
           existing.shipped_evidence = [...new Set([...existing.shipped_evidence, ...prop.shipped_evidence])];
@@ -404,14 +405,6 @@ export class ProposalAggregator {
       if (prop.revisit_trigger !== undefined) existing.revisit_trigger = prop.revisit_trigger;
       if (Array.isArray(prop.shipped_evidence) && prop.shipped_evidence.length > 0) {
         existing.shipped_evidence = [...new Set([...existing.shipped_evidence, ...prop.shipped_evidence])];
-      }
-      if (prop.consensus) {
-        existing.consensus = {
-          verdict,
-          claude: prop.consensus.claude || existing.consensus.claude,
-          codex: prop.consensus.codex || existing.consensus.codex,
-          antigravity: prop.consensus.antigravity || existing.consensus.antigravity,
-        };
       }
       existing.updated_at = today;
 

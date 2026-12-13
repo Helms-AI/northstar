@@ -217,7 +217,7 @@ async function main(): Promise<void> {
       process.exitCode = 1;
       return;
     }
-    const rendered = runtime.core.renderWikiBundle(loadRegistryFile(flags.file));
+    const rendered = runtime.core.renderWikiBundle(loadRegistryFile(flags.file), { links: 'file' });
     if (!rendered.ok) {
       console.error(JSON.stringify(rendered, null, 2));
       process.exitCode = 1;

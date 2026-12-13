@@ -5,9 +5,9 @@ description: How Northstar attaches to agent-bus via the native SubprocessExtens
 status: stable
 tags: [architecture, agent-bus, extensions, webhooks, nats]
 generated:
-  by: northstar/0.4.0
-  at: "2026-12-11T13:30:00Z"
-stale_after: "2027-06-09T00:00:00Z"
+  by: northstar/0.4.2
+  at: "2026-12-13T04:46:47Z"
+stale_after: "2027-06-11T04:46:47Z"
 ---
 
 # Agent Bus Extension Integration
@@ -25,7 +25,7 @@ Northstar packages `northstar-bridge` as a portable, SHA-256-verified GitHub Rel
 Install directly into `agent-bus` (`v2.4.0+`) so the verified package persists in NATS JetStream KV (`ABEXT_REGISTRY_<ns>`) + Object Store (`ABEXT_BLOBS_<ns>`) and auto-loads on every `agent-bus` server start:
 
 ```bash
-agent-bus extension install Helms-AI/northstar@v0.4.1 --enable
+agent-bus extension install Helms-AI/northstar@v0.4.2 --enable
 agent-bus extension health --json
 ```
 

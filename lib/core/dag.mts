@@ -230,7 +230,7 @@ export function analyzeGraph(registry: RoadmapRegistry | RoadmapRegistryInput | 
       const dep = byId.get(depId);
       return Boolean(dep && dep.status !== 'shipped');
     });
-    if (unmet.length === 0 && (step.status === 'ready' || step.status === 'proposed' || step.status === 'blocked')) {
+    if (unmet.length === 0 && (step.status === 'ready' || step.status === 'proposed')) {
       unblocked.push(step.id);
     }
     if (unmet.length > 0 || step.status === 'blocked') {

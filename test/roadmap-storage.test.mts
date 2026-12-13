@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,6 +20,25 @@ import {
 import { GitRefStore } from '../lib/runtime/git-ref-store.mts';
 import { handleRpc } from '../lib/runtime/mcp-server.mts';
 import { RoadmapStorageService, type StorageRepoTarget } from '../lib/runtime/roadmap-storage.mts';
+import { DLP_SANITIZER_CONTRACT, SpiDlpSanitizerPipeline, type SpiInjectedProvider } from '../lib/runtime/spi-port.mts';
+
+test('status exits unsuccessfully and surfaces the repository error when gh is unavailable', () => {
+  const cli = path.resolve(import.meta.dirname, '../scripts/northstar.mts');
+  const result = spawnSync(process.execPath, [cli, 'status', '--repo', 'acme/demo', '--wiki', 'off'], {
+    encoding: 'utf8',
+    env: { PATH: import.meta.dirname, HARNESS_SPI_HOME: import.meta.dirname },
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 1, result.stderr);
+  const response: unknown = JSON.parse(result.stdout);
+  assert.ok(response && typeof response === 'object' && 'ok' in response && 'repo' in response && 'error' in response);
+  const repo = response.repo;
+  assert.ok(repo && typeof repo === 'object' && 'ok' in repo && 'error' in repo);
+  assert.equal(response.ok, false);
+  assert.equal(repo.ok, false);
+  assert.ok(typeof repo.error === 'string' && repo.error.length > 0);
+  assert.equal(response.error, repo.error);
+});
 
 interface BareFixture {
   readonly dir: string;
@@ -29,6 +48,7 @@ interface BareFixture {
   readonly repoTarget: StorageRepoTarget;
   readonly core: RoadmapCoreFacade;
   readonly service: RoadmapStorageService;
+  readonly withDlpProvider: (provider: SpiInjectedProvider) => RoadmapStorageService;
   readonly cleanup: () => void;
 }
 
@@ -87,12 +107,17 @@ function createFixture(options: {
   }
 
   const core = new RoadmapCoreFacade();
-  const service = new RoadmapStorageService({
+  const createService = (provider?: SpiInjectedProvider): RoadmapStorageService => new RoadmapStorageService({
     branchRemoteUrlForRepo: () => mainRemote,
     wikiRemoteUrlForRepo: () => wikiRemote,
     cacheRoot,
     enableWikiFn: options.enableWikiFn,
     bus: core.bus,
+    // Keep the built-in scanner, isolated from any providers registered on the host.
+    dlpSanitizer: new SpiDlpSanitizerPipeline({
+      env: { HARNESS_SPI_HOME: dir },
+      injected: provider ? { [DLP_SANITIZER_CONTRACT]: provider } : {},
+    }),
   });
 
   const repoTarget: StorageRepoTarget = {
@@ -109,7 +134,8 @@ function createFixture(options: {
     cacheRoot,
     repoTarget,
     core,
-    service,
+    service: createService(),
+    withDlpProvider: createService,
     cleanup: () => fs.rmSync(dir, { recursive: true, force: true }),
   };
 }
@@ -351,6 +377,55 @@ test('first-page appearance triggers projection preserving Home.md, consecutive 
     assert.equal(afterBranch.trajectory, branchEdit);
     const afterWiki = wikiCheckStore.readSnapshot('refs/heads/master', { onlyManagedPaths: false });
     assert.equal(afterWiki.pages['Trajectory.md'], wikiDivergent);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('a DLP outage blocks branch creation, canonical saves and Wiki projection without disclosing provider output', () => {
+  const fx = createFixture({ initWikiRemote: true });
+  try {
+    const unavailable: SpiInjectedProvider = {
+      id: 'offline-dlp',
+      contractVersion: '0.1.0',
+      invoke(): never {
+        throw new Error('Private provider stderr and payload excerpt');
+      },
+    };
+    const blocked = fx.withDlpProvider(unavailable);
+    const message = 'DLP scan unavailable (provider offline-dlp). Write blocked.';
+    const initialRefs = git(['show-ref'], fx.mainRemote);
+    const initialWikiRefs = git(['show-ref'], fx.wikiRemote);
+    const renderInitialBundle = () => fx.core.renderWikiBundle(createEmptyRegistry(fx.repoTarget.repo));
+    const create = blocked.bootstrap(fx.repoTarget, { wikiMode: 'off', renderInitialBundle });
+    assert.equal(create.ok, false);
+    assert.equal(create.error, message);
+    assert.equal(create.storage.message, message);
+    assert.equal(git(['show-ref'], fx.mainRemote), initialRefs);
+
+    const boot = fx.service.bootstrap(fx.repoTarget, { wikiMode: 'off', renderInitialBundle });
+    assert.ok(boot.ok, boot.error);
+    const canonicalRefs = git(['show-ref'], fx.mainRemote);
+    const update = { files: { 'Roadmap.md': '# Safe fixture content\n' }, commitMessage: 'update roadmap' };
+    const save = blocked.saveCanonical(fx.repoTarget, update);
+    assert.equal(save.ok, false);
+    assert.equal(save.changed, false);
+    assert.equal(save.error, message);
+    assert.equal(save.storage.message, message);
+
+    const unsafe = fx.withDlpProvider({ ...unavailable, id: 'bad\nprivate detail' });
+    const redacted = unsafe.saveCanonical(fx.repoTarget, update);
+    assert.equal(redacted.ok, false);
+    assert.equal(redacted.error, 'DLP scan unavailable. Write blocked.');
+    assert.equal(redacted.storage.message, redacted.error);
+
+    const publish = blocked.reconcile(fx.repoTarget);
+    assert.equal(publish.ok, false);
+    assert.equal(publish.error, message);
+    assert.equal(publish.storage.message, message);
+    assert.deepEqual(publish.storage.published, []);
+    assert.equal(git(['show-ref'], fx.mainRemote), canonicalRefs);
+    assert.equal(git(['show-ref'], fx.wikiRemote), initialWikiRefs);
   } finally {
     fx.cleanup();
   }

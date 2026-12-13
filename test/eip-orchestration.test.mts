@@ -4,6 +4,28 @@ import { RoadmapCoreFacade } from '../lib/core/facade.mts';
 import { extractRoadmapIdFromBody, labelsForStep } from '../lib/core/eip-orchestration.mts';
 import type { RoadmapRegistry } from '../lib/core/types.mts';
 
+test('manual planning preserves review provenance without inventing votes or peer transport', () => {
+  const facade = new RoadmapCoreFacade();
+  const { registry } = facade.merge({ repo: 'example/demo', steps: [{ id: 'rm-001', title: 'Imported' }] }, [
+    { action: 'add', id: 'rm-002', title: 'Manual' },
+    { action: 'add', id: 'rm-003', title: 'Reviewed', votes: { claude: 'ENDORSE', codex: 'ENDORSE' } },
+  ]);
+  const { files } = facade.renderWikiBundle(registry);
+  const parsed = facade.parseRegistry(files['Roadmap-Registry.md'] ?? '');
+  assert.deepEqual(parsed.steps.map((step) => step.consensus.verdict), ['unreviewed', 'unreviewed', 'unanimous']);
+  assert.doesNotMatch(files['Roadmap.md'] ?? '', /\*\*Peers:/);
+  assert.match(files['Roadmap-Log.md'] ?? '', /Transport:\*\* not recorded/);
+
+  const updated = facade.merge(parsed, [
+    { id: 'rm-003', consensus: { codex: 'Add an acceptance test' } },
+    { id: 'rm-001', votes: { claude: 'ENDORSE', codex: 'ESCALATE_TO_HUMAN' } },
+  ]);
+  assert.deepEqual(updated.registry.steps.map((step) => step.consensus.verdict), ['split-needs-human', 'unreviewed', 'unanimous']);
+  const reviewed = facade.renderWikiBundle(updated.registry, { transport: 'cli-only' });
+  assert.match(reviewed.files['Roadmap.md'] ?? '', /cli-only/);
+  assert.match(reviewed.files['Roadmap-Log.md'] ?? '', /cli-only/);
+});
+
 test('RoadmapCoreFacade reconciles human pins, runs ProposalAggregator + DLQ, emits WireTap events, and routes SyncCommands', () => {
   const facade = new RoadmapCoreFacade();
   const base: RoadmapRegistry = {

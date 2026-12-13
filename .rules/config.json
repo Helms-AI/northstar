@@ -8,6 +8,7 @@
     "antigravity"
   ],
   "agentsMdMode": "generated",
+  "claudeShim": "rules",
   "claudeOnDemand": "skill",
   "claudeManual": "skill",
   "codexIndex": true,
@@ -31,5 +32,5 @@
     }
   ],
   "initializedAt": "2026-12-11T01:24:00.372Z",
-  "pluginVersion": "0.4.1"
+  "pluginVersion": "0.8.0"
 }

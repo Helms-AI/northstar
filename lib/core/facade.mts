@@ -38,6 +38,7 @@ import {
   DEFAULT_PROMOTE_TIERS,
   type AutonomyMode,
   type GraphAnalysis,
+  type PageLinkStyle,
   type ProposalInput,
   type RoadmapRegistry,
   type RoadmapRegistryInput,
@@ -110,6 +111,7 @@ export class RoadmapCoreFacade {
     registry: RoadmapRegistry | RoadmapRegistryInput,
     options: {
       readonly existingSidebar?: string | undefined;
+      readonly links?: PageLinkStyle | undefined;
       readonly existingLog?: string | undefined;
       readonly delta?: Parameters<typeof renderRoadmapMarkdown>[2] extends infer O ? (O extends { delta?: infer D } ? D : never) : never;
       readonly driftNotes?: readonly string[] | undefined;
@@ -123,21 +125,23 @@ export class RoadmapCoreFacade {
     const validation = validateRegistry(registry, this.bus);
     const analysis = analyzeGraph(registry);
     const files: Record<string, string> = {
-      '_Sidebar.md': renderSidebar(options.existingSidebar),
-      'Roadmap-Registry.md': renderRegistryMarkdown(registry),
+      '_Sidebar.md': renderSidebar(options.existingSidebar, options.links),
+      'Roadmap-Registry.md': renderRegistryMarkdown(registry, options.links),
       'Roadmap.md': renderRoadmapMarkdown(registry, analysis, {
+        links: options.links,
         delta: options.delta,
         driftNotes: options.driftNotes,
-        runMeta: { transport: options.transport ?? 'hybrid (Antigravity + Claude + Codex)' },
+        runMeta: { transport: options.transport },
       }),
       'Roadmap-Ideas.md': renderIdeasMarkdown(registry, {
+        links: options.links,
         trajectoryProposals: options.trajectoryProposals,
         questions: options.questions,
       }),
       'Roadmap-Log.md': prependLogEntry(options.existingLog, {
         sha: registry.last_analyzed_sha ?? 'HEAD',
         autonomyMode: registry.autonomy_mode ?? DEFAULT_AUTONOMY_MODE,
-        transport: options.transport ?? 'hybrid (Antigravity + Claude + Codex)',
+        transport: options.transport,
         focus: options.focus,
         shipped: options.delta?.shipped,
         added: options.delta?.added,

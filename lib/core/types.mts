@@ -3,7 +3,7 @@
 // Zero Node.js host imports — executes identically in browsers, Workers, and Node 24+.
 
 export const SCHEMA_VERSION = 1 as const;
-export const CORE_VERSION = '0.4.1' as const;
+export const CORE_VERSION = '0.4.2' as const;
 
 export const DEFAULT_ROADMAP_BRANCH = 'northstar-roadmap' as const;
 export const DEFAULT_ROADMAP_REF = 'refs/heads/northstar-roadmap' as const;
@@ -98,7 +98,7 @@ export type StepConfidence = (typeof CONFIDENCES)[number];
 export const RISKS = ['Low', 'Medium', 'High'] as const;
 export type StepRisk = (typeof RISKS)[number];
 
-export const VERDICTS = ['unanimous', 'majority', 'split-needs-human'] as const;
+export const VERDICTS = ['unreviewed', 'unanimous', 'majority', 'split-needs-human'] as const;
 export type ConsensusVerdict = (typeof VERDICTS)[number];
 
 export const AUTONOMY_MODES = ['full-auto', 'wiki-auto', 'review'] as const;
@@ -136,6 +136,12 @@ export const STANDARD_WIKI_FILES = {
   log: 'Roadmap-Log.md',
 } as const;
 export type StandardWikiKey = keyof typeof STANDARD_WIKI_FILES;
+export type PageLinkStyle = 'wiki' | 'file';
+
+export function pageLink(key: StandardWikiKey, style: PageLinkStyle = 'wiki'): string {
+  const filename = STANDARD_WIKI_FILES[key];
+  return style === 'file' ? filename : filename.replace(/\.md$/, '');
+}
 
 export interface LabelSpec {
   readonly name: string;
@@ -527,7 +533,7 @@ export function normalizeStep(raw: RoadmapStepInput = {}): RoadmapStep {
       project_item_id: typeof raw.github?.project_item_id === 'string' ? raw.github.project_item_id : null,
     },
     consensus: {
-      verdict: isConsensusVerdict(raw.consensus?.verdict) ? raw.consensus.verdict : 'unanimous',
+      verdict: isConsensusVerdict(raw.consensus?.verdict) ? raw.consensus.verdict : 'unreviewed',
       claude: raw.consensus?.claude ?? '',
       codex: raw.consensus?.codex ?? '',
       antigravity: raw.consensus?.antigravity ?? '',

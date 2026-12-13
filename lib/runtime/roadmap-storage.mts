@@ -29,6 +29,7 @@ import {
   type NorthStarObjective,
   type PageMap,
   type PayloadSanitizerPort,
+  type PayloadScanResult,
   type ProjectionState,
   type ReconcileConflictEntry,
   type ReconcileDriftEntry,
@@ -74,6 +75,15 @@ export interface CanonicalLoadResult {
   readonly importedTrajectory: boolean;
   readonly storage: StorageStatusSummary;
   readonly error?: string | undefined;
+}
+
+function scanFailureMessage(scan: PayloadScanResult, findingMessage: string): string {
+  if (!scan.failClosed) return `${findingMessage} (${scan.findings.map((f) => f.rule).join(', ')})`;
+  // A provider failure can carry raw stderr or payload excerpts. Only disclose a valid harness-spi ID.
+  const id = scan.provider;
+  const provider = typeof id === 'string' && /^[a-z0-9][a-z0-9._-]{0,63}$/.test(id) && !id.includes('..')
+    ? ` (provider ${id})` : '';
+  return `DLP scan unavailable${provider}. Write blocked.`;
 }
 
 function defaultEnableWikiViaGh(repo: string): EnableWikiResult {
@@ -638,6 +648,7 @@ export class RoadmapStorageService {
       legacyPages[STANDARD_WIKI_FILES.trajectory] ??
       options.trajectory ??
       renderTrajectoryTemplate({
+        links: wikiMode === 'off' ? 'file' : 'wiki',
         repo: effectiveRepoTarget.repo,
         vision: options.vision || effectiveRepoTarget.description || '',
         northStars: options.northStars,
@@ -675,7 +686,7 @@ export class RoadmapStorageService {
     };
     const scan = this.#dlpSanitizer.scanPayloadMap(filesToCommit);
     if (!scan.ok) {
-      const err = `Public hygiene check failed before canonical branch creation (${scan.findings.map((f) => f.rule).join(', ')})`;
+      const err = scanFailureMessage(scan, 'Public hygiene check failed before canonical branch creation');
       return {
         ok: false,
         storage: this.buildStatusSummary({
@@ -934,7 +945,7 @@ export class RoadmapStorageService {
 
       const scan = this.#dlpSanitizer.scanPayloadMap(nextPages);
       if (!scan.ok) {
-        const err = `Secret or personal-path leak detected; aborting canonical write (${scan.findings.map((f) => f.rule).join(', ')})`;
+        const err = scanFailureMessage(scan, 'Secret or personal-path leak detected; aborting canonical write');
         return {
           ok: false,
           changed: false,
@@ -1317,7 +1328,7 @@ export class RoadmapStorageService {
 
       const scan = this.#dlpSanitizer.scanPayloadMap(plan.publishFiles);
       if (!scan.ok) {
-        const err = `Public hygiene check failed before Wiki projection (${scan.findings.map((f) => f.rule).join(', ')})`;
+        const err = scanFailureMessage(scan, 'Public hygiene check failed before Wiki projection');
         return {
           ok: false,
           importedTrajectory,

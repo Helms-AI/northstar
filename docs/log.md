@@ -2,6 +2,11 @@
 
 ## 2026-12-12
 
+- Fixed [navigation for local and branch pages](architecture/wiki-contract.md#canonical-pages--ownership-rules) and documented how storage reports an unavailable data scanner.
+
+- Version 0.4.2 keeps [blocked steps](reference/taxonomy.md) off the ready list, reports [repository lookup failures](reference/mcp-and-cli.md) to scripts and preserves [North Star titles and blank outcomes](architecture/wiki-contract.md).
+- Northstar marks steps without a verdict as `unreviewed` and shows `not recorded` for missing transport in the [run log](architecture/wiki-contract.md#reading-the-run-log).
+- Rulebook 0.8.0 now imports `AGENTS.md` through a Claude project rule. The repository passes strict plugin validation with project instructions outside the plugin root.
 - Scoped [Dependabot registry access](architecture/patterns.md) to npm directories configured for GitHub Packages.
 - Updated [site dependency sync](architecture/patterns.md) and its workflow generator to request a repository-scoped token from Helms AI Site Sync.
 - Updated [package setup](architecture/patterns.md) to use the `@helms-ai` scope on GitHub Packages. Other dependencies continue to install from npm. Website provisioning now uses `Helms-AI/plugin-deploy-vault`.
