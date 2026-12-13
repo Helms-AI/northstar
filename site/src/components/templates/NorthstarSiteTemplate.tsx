@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { PluginSiteTemplate, SectionBand } from '@helms-ai/ui';
+import { openSourceLink } from '../../templates/GuideSite';
 import type { PluginSiteConfig, PluginVersionMeta } from '../../types';
 
 export interface NorthstarSiteTemplateProps {
@@ -27,11 +28,12 @@ export function NorthstarSiteTemplate({
   docsView,
   workbenchSlot,
   searchModalSlot,
-}: NorthstarSiteTemplateProps) {
+}: NorthstarSiteTemplateProps): ReactElement {
   return (
     <>
       <PluginSiteTemplate
         config={config}
+        extraNavLinks={[openSourceLink(config.name)]}
         meta={meta}
         hasDocs={hasDocs}
         docsConceptCount={docsConceptCount}
