@@ -3,7 +3,7 @@
 // EIP Control Bus, and EIP Dead Letter Channel — 100% browser-native strict TS.
 
 import { findCycles } from './dag.mts';
-import type { DomainEventBus } from './event-bus.mts';
+import { RecentHistory, type DomainEventBus } from './event-bus.mts';
 import {
   AUTONOMY_MODES,
   CONFIDENCES,
@@ -77,7 +77,8 @@ export class BuiltinPayloadSanitizerStrategy implements PayloadSanitizerPort {
 
 /** EIP Dead Letter / Invalid Message Channel collecting rejected or invalid payloads. */
 export class DeadLetterChannel {
-  readonly #entries: DeadLetterEntry[] = [];
+  readonly #entries = new RecentHistory<DeadLetterEntry>(256);
+  #sequence = 0;
   readonly #bus: DomainEventBus | undefined;
 
   constructor(bus?: DomainEventBus) {
@@ -86,7 +87,7 @@ export class DeadLetterChannel {
 
   record(channel: string, reason: string, payloadSummary: string): DeadLetterEntry {
     const entry: DeadLetterEntry = {
-      id: `dlq-${this.#entries.length + 1}`,
+      id: `dlq-${++this.#sequence}`,
       channel,
       reason,
       timestamp: new Date().toISOString(),
@@ -98,7 +99,7 @@ export class DeadLetterChannel {
   }
 
   entries(): readonly DeadLetterEntry[] {
-    return this.#entries;
+    return this.#entries.snapshot();
   }
 }
 

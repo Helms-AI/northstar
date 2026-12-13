@@ -49,9 +49,31 @@ export class DomainEventBus {
   }
 }
 
+/** Constant-time append with chronological snapshots independent of later writes. */
+export class RecentHistory<T> {
+  readonly #items: T[] = [];
+  readonly #capacity: number;
+  #next = 0;
+
+  constructor(capacity: number) {
+    if (!Number.isSafeInteger(capacity) || capacity < 1) throw new RangeError('Expected a positive history capacity');
+    this.#capacity = capacity;
+  }
+
+  push(item: T): void {
+    this.#items[this.#next] = item;
+    this.#next = (this.#next + 1) % this.#capacity;
+  }
+
+  snapshot(): readonly T[] {
+    if (this.#items.length < this.#capacity || this.#next === 0) return this.#items.slice();
+    return this.#items.slice(this.#next).concat(this.#items.slice(0, this.#next));
+  }
+}
+
 /** EIP Wire Tap collector recording structured audit traces without mutating bus state. */
 export class AuditWireTap {
-  readonly #records: WireTapRecord[] = [];
+  readonly #records = new RecentHistory<WireTapRecord>(1024);
   readonly #detach: () => void;
 
   constructor(bus: DomainEventBus) {
@@ -61,7 +83,7 @@ export class AuditWireTap {
   }
 
   records(): readonly WireTapRecord[] {
-    return this.#records;
+    return this.#records.snapshot();
   }
 
   dispose(): void {

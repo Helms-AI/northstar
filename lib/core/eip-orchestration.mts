@@ -21,6 +21,7 @@ import {
   normalizeStep,
   type AutonomyMode,
   type ConsensusVerdict,
+  type DeadLetterEntry,
   type EnvelopeProducer,
   type HumanPinEvent,
   type MergeDelta,
@@ -340,7 +341,7 @@ export interface ProposalMergeResult {
   readonly registry: RoadmapRegistry;
   readonly delta: MergeDelta;
   readonly validation: ValidationResult;
-  readonly deadLetters: ReturnType<DeadLetterChannel['entries']>;
+  readonly deadLetters: readonly DeadLetterEntry[];
 }
 
 /** EIP Aggregator: correlates tri-agent proposals & votes, enforces human_pin, records DLQ rejections. */
@@ -368,7 +369,11 @@ export class ProposalAggregator {
       steps: (baseRegistry.steps ?? []).map((s) => normalizeStep(s)),
     };
     const byId = new Map<string, RoadmapStep>(registry.steps.map((s) => [s.id, s]));
-    const initialDeadLetterCount = this.#dlq.entries().length;
+    // Publication checks need every rejection in this batch even when the shared history wraps.
+    const deadLetters: DeadLetterEntry[] = [];
+    const reject = (reason: string, summary: string): void => {
+      deadLetters.push(this.#dlq.record('proposal-aggregator', reason, summary));
+    };
     const shipped: string[] = [];
     const added: string[] = [];
     const promoted: string[] = [];
@@ -380,13 +385,13 @@ export class ProposalAggregator {
       const action = prop.action ?? 'update';
       const decision = evaluateProposalVotes(prop.votes);
       if (decision === 'rejected') {
-        this.#dlq.record('proposal-aggregator', 'majority-rejected-non-goal', `${prop.id ?? 'NEW'}: ${prop.title ?? 'untitled'}`);
+        reject('majority-rejected-non-goal', `${prop.id ?? 'NEW'}: ${prop.title ?? 'untitled'}`);
         continue;
       }
 
       const existing = prop.id ? byId.get(prop.id) : undefined;
       if (existing && action === 'add') {
-        this.#dlq.record('proposal-aggregator', 'duplicate-step', existing.id);
+        reject('duplicate-step', existing.id);
         continue;
       }
       const completion = action === 'mark-shipped' || prop.status === 'shipped';
@@ -395,7 +400,7 @@ export class ProposalAggregator {
         continue;
       }
       if (completion && !canComplete(registry.repo, existing, prop, decision)) {
-        this.#dlq.record('proposal-aggregator', 'unverified-completion', prop.id ?? 'NEW');
+        reject('unverified-completion', prop.id ?? 'NEW');
         continue;
       }
       if (!existing) {
@@ -468,7 +473,6 @@ export class ProposalAggregator {
 
     const delta: MergeDelta = { shipped, added, promoted, resurfaced, updated, skippedPinned };
     const validation = validateRegistry(registry, this.#bus);
-    const deadLetters = this.#dlq.entries().slice(initialDeadLetterCount);
     this.#bus?.emit('proposal:merged', { delta, deadLetterCount: deadLetters.length });
     return { registry, delta, validation, deadLetters };
   }

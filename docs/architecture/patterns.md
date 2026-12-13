@@ -6,8 +6,8 @@ status: stable
 tags: [architecture, typescript, gof, eip, atomic-design]
 generated:
   by: process:codex
-  at: "2026-12-13T05:56:33Z"
-stale_after: "2027-06-13T05:56:33Z"
+  at: "2026-12-13T20:42:00Z"
+stale_after: "2027-06-11T20:42:00Z"
 ---
 
 # Design Patterns & Strict TypeScript
@@ -30,7 +30,7 @@ Northstar runs **100% browser-native strict TypeScript** (`strict`, `noUnchecked
 - **Scatter-Gather & Aggregator:** Tri-agent Round 1/Round 2 coordination, `ProposalAggregator`, and `WebhookBurstAggregator`.
 - **Content-Based Router & Recipient List:** `SyncCommandRouter` and `WebhookProcessor`.
 - **Idempotent Receiver / Deduplicator:** `IdempotencyLedger` (`X-GitHub-Delivery`) and `<!-- roadmap-id: rm-NNN -->` body correlation markers.
-- **Message Filter, Dead Letter Channel, Wire Tap & Control Bus:** Bot anti-loop filtering, `DeadLetterChannel`, `AuditWireTap`, and `AutonomyPolicyStrategy` + `human_pin` protection.
+- **Message Filter, Dead Letter Channel, Wire Tap & Control Bus:** Bot anti-loop filtering, `DeadLetterChannel`, `AuditWireTap`, and `AutonomyPolicyStrategy` + `human_pin` protection. Each facade retains the latest 1,024 audit events and 256 dead letters in chronological order. Each merge returns every rejection from that batch, even when it exceeds the history limit. Publication checks use the full batch.
 
 ## Atomic Design Frontend (`site/src/`)
 

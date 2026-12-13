@@ -2,6 +2,12 @@
 
 All notable changes to `northstar` will be documented in this file.
 
+## [0.5.6] - 2026-12-13
+
+### Fixed
+
+- Bound long-running review history to 1,024 audit events and 256 dead letters. Preserve every rejection in the current merge so history rollover cannot hide a publication blocker.
+
 ## [0.5.5] - 2026-12-13
 
 ### Fixed
