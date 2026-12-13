@@ -64,7 +64,7 @@
     {
       "path": ".github/workflows/deploy-site.yml",
       "owner": "shared",
-      "sha256": "bf0f4cc261d80b01bb1d0b1912148f1004f8e1d85e3d08c0ab8f9fa1743928de"
+      "sha256": "1a34f8489e1efbe82f6aa9804fa749c78c614279041184fd3073d3fc44302501"
     },
     {
       "path": ".github/workflows/vendor.yml",
