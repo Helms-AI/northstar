@@ -2,7 +2,7 @@
   "configured": true,
   "pluginName": "northstar",
   "repository": "https://github.com/Helms-AI/northstar",
-  "marketplace": "ryanhelms/marketplace",
+  "marketplace": "Helms-AI/marketplace",
   "marketplaceAlias": "ryanhelms",
   "sitePath": "site",
   "pluginPath": ".",

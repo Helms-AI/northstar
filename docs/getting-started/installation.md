@@ -5,30 +5,32 @@ description: Install Northstar across Claude Code, OpenAI Codex, and Google Anti
 status: stable
 tags: [installation, quickstart, northstar]
 generated:
-  by: process:forge-adoption
-  at: "2026-12-13T21:15:34Z"
-stale_after: "2027-06-11T00:00:00Z"
+  by: process:marketplace-owner
+  at: "2026-12-13T21:29:03Z"
+stale_after: "2027-06-11T21:29:03Z"
 ---
 
 # Installation
 
+The GitHub repository is `Helms-AI/marketplace`. Its catalog alias is `ryanhelms`, so use `northstar@ryanhelms` when selecting the plugin.
+
 ## Claude Code
 
 ```bash
-/plugin install northstar --marketplace ryanhelms/marketplace
+/plugin install northstar --marketplace Helms-AI/marketplace
 ```
 
 Or via CLI:
 
 ```bash
-claude plugin marketplace add ryanhelms/marketplace
+claude plugin marketplace add Helms-AI/marketplace
 claude plugin install northstar@ryanhelms
 ```
 
 ## OpenAI Codex
 
 ```bash
-codex plugin marketplace add https://github.com/ryanhelms/marketplace
+codex plugin marketplace add https://github.com/Helms-AI/marketplace
 ```
 
 ## Google Antigravity

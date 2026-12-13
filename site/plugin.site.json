@@ -4,7 +4,7 @@
   "version": "0.5.6",
   "headline": "Autonomous tri-agent roadmaps, trajectories & webhook routing",
   "summary": "Continuously evolve every repository's roadmap using Antigravity, Claude Code, and Codex — backed by standard GitHub Wikis, Mermaid dependency DAGs, Issues, Discussions, Milestones, Projects v2, and an event-driven EIP webhook router.",
-  "marketplace": "ryanhelms/marketplace",
+  "marketplace": "Helms-AI/marketplace",
   "marketplaceAlias": "ryanhelms",
   "repository": "https://github.com/Helms-AI/northstar",
   "license": "MIT",
@@ -13,21 +13,21 @@
     {
       "id": "claude",
       "label": "Claude Code",
-      "harnessPrompt": "Install Northstar in Claude Code from ryanhelms/marketplace.",
-      "command": "/plugin install northstar --marketplace ryanhelms/marketplace",
+      "harnessPrompt": "Install Northstar in Claude Code from Helms-AI/marketplace.",
+      "command": "/plugin install northstar --marketplace Helms-AI/marketplace",
       "note": "Restart Claude Code after install to activate the northstar MCP server and skills."
     },
     {
       "id": "codex",
       "label": "OpenAI Codex",
-      "harnessPrompt": "Add the ryanhelms plugin marketplace from GitHub to Codex.",
-      "command": "codex plugin marketplace add https://github.com/ryanhelms/marketplace",
+      "harnessPrompt": "Add Helms-AI/marketplace to Codex from GitHub.",
+      "command": "codex plugin marketplace add https://github.com/Helms-AI/marketplace",
       "note": "Enable northstar@ryanhelms via /plugins."
     },
     {
       "id": "antigravity",
       "label": "Google Antigravity",
-      "harnessPrompt": "Copy Northstar from the marketplace checkout to ~/.gemini/config/plugins/northstar.",
+      "harnessPrompt": "Copy Northstar from the Helms-AI/marketplace checkout to ~/.gemini/config/plugins/northstar.",
       "command": "cp -R plugins/northstar ~/.gemini/config/plugins/northstar",
       "note": "Ships native .antigravity-plugin/plugin.json, mcp_config.json, and /swarm workflows."
     }

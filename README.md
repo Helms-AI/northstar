@@ -9,27 +9,27 @@ Autonomous tri-agent (**Google Antigravity**, **Claude Code**, and **OpenAI Code
 ### Claude Code
 
 ```bash
-/plugin install northstar --marketplace ryanhelms/marketplace
+/plugin install northstar --marketplace Helms-AI/marketplace
 ```
 
 Or via CLI:
 
 ```bash
-claude plugin marketplace add ryanhelms/marketplace
+claude plugin marketplace add Helms-AI/marketplace
 claude plugin install northstar@ryanhelms
 ```
 
 ### OpenAI Codex
 
 ```bash
-codex plugin marketplace add https://github.com/ryanhelms/marketplace
+codex plugin marketplace add https://github.com/Helms-AI/marketplace
 ```
 
 Then enable `northstar@ryanhelms` via `/plugins`.
 
 ### Google Antigravity
 
-Copy `plugins/northstar` from `ryanhelms/marketplace` (or this repo's runtime files) into `~/.gemini/config/plugins/northstar`. Native `.antigravity-plugin/plugin.json` and `mcp_config.json` are included.
+Copy `plugins/northstar` from `Helms-AI/marketplace` (or this repo's runtime files) into `~/.gemini/config/plugins/northstar`. Native `.antigravity-plugin/plugin.json` and `mcp_config.json` are included.
 
 ## What Northstar Provides
 
