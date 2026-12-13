@@ -41,7 +41,7 @@ test('manual planning preserves review provenance without inventing votes or pee
   const facade = new RoadmapCoreFacade();
   const { registry } = facade.merge({ repo: 'example/demo', steps: [{ id: 'rm-001', title: 'Imported' }] }, [
     { action: 'add', id: 'rm-002', title: 'Manual' },
-    { action: 'add', id: 'rm-003', title: 'Reviewed', votes: { claude: 'ENDORSE', codex: 'ENDORSE' } },
+    { action: 'add', id: 'rm-003', title: 'Reviewed', votes: { claude: 'ENDORSE', codex: 'ENDORSE', antigravity: 'ENDORSE' } },
   ]);
   const { files } = facade.renderWikiBundle(registry);
   const parsed = facade.parseRegistry(files['Roadmap-Registry.md'] ?? '');

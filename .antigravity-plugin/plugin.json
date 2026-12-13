@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "northstar",
   "displayName": "Northstar",
-  "version": "0.5.4",
+  "version": "0.5.5",
   "description": "Autonomous tri-agent (Antigravity, Claude Code, Codex) roadmap and trajectory system backed by GitHub Wikis, Issues, Discussions, Milestones, and Projects v2.",
   "author": {
     "name": "ryanhelms"

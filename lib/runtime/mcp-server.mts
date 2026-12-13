@@ -381,6 +381,7 @@ function buildToolDefinitions(runtime: NorthstarRuntimeFacade, defaultCwd: strin
           repo: repoProp,
           registry: { type: 'object' },
           step: { type: 'object' },
+          base_revision: { type: 'string' },
           human_pin: { type: 'boolean' },
           project_number: projectProp,
           allow_partial: partialProp,
@@ -390,8 +391,14 @@ function buildToolDefinitions(runtime: NorthstarRuntimeFacade, defaultCwd: strin
         required: ['step'],
       },
       handler: (a) => {
-        const reg = loadRegistryInput(a, runtime, defaultCwd);
+        if (a.sync && a.registry) return { ok: false, error: 'Publish a human step against canonical state without a replacement registry.' };
+        const source = a.sync ? runtime.loadCanonicalRegistry({
+          repoPath: typeof a.repo_path === 'string' ? path.resolve(a.repo_path) : defaultCwd,
+          repo: typeof a.repo === 'string' ? a.repo : null, dryRun: true,
+        }) : null;
+        const reg = source?.registry ?? loadRegistryInput(a, runtime, defaultCwd);
         const stepIn = a.step as RoadmapStepInput;
+        if (stepIn.consensus !== undefined) throw new Error('Human edits cannot assign swarm verdicts.');
         const idx = stepIn.id ? reg.steps.findIndex((s) => s.id === stepIn.id) : -1;
         const pin = a.human_pin !== undefined ? Boolean(a.human_pin) : true;
         const today = new Date().toISOString().slice(0, 10);
@@ -408,6 +415,8 @@ function buildToolDefinitions(runtime: NorthstarRuntimeFacade, defaultCwd: strin
         if (!val.ok) return { ...val, ok: false, step };
         if (a.sync) {
           return runtime.syncAllSurfaces({
+            humanStepId: step.id,
+            baseRevision: typeof a.base_revision === 'string' ? a.base_revision : source?.revision,
             projectNumber: typeof a.project_number === 'string' ? a.project_number : null,
             allowPartial: a.allow_partial === true,
             repoPath: typeof a.repo_path === 'string' ? path.resolve(a.repo_path) : defaultCwd,
@@ -432,6 +441,7 @@ function buildToolDefinitions(runtime: NorthstarRuntimeFacade, defaultCwd: strin
           registry: { type: 'object' },
           registry_markdown: { type: 'string' },
           base_revision: { type: 'string', description: 'Expected canonical refs/heads/northstar-roadmap commit SHA for optimistic concurrency.' },
+          review_id: { type: 'string', description: 'Verified review from this MCP session. Uses the exact reviewed registry and revision.' },
           wiki: { type: 'string', enum: WIKI_PROJECTION_MODES, description: 'Wiki projection mode ("auto" default, or "off").' },
           autonomy_mode: { type: 'string', enum: AUTONOMY_MODES },
           promote_tiers: { type: 'array' },
@@ -450,6 +460,25 @@ function buildToolDefinitions(runtime: NorthstarRuntimeFacade, defaultCwd: strin
         },
       },
       handler: (a) => {
+        if (typeof a.review_id === 'string') {
+          const allowed = new Set(['review_id', 'project_number', 'allow_partial', 'push', 'dry_run']);
+          if (Object.keys(a).some(key => !allowed.has(key))) {
+            return { ok: false, error: 'A verified review cannot be combined with replacement inputs.' };
+          }
+          let plan;
+          try {
+            plan = runtime.reviews.resolve(runtime, a.review_id);
+          } catch {
+            return { ok: false, error: 'Review unavailable or evidence changed. Re-run the review.' };
+          }
+          return runtime.syncAllSurfaces({
+              repoPath: plan.request.repoPath, repo: plan.request.repo, registry: plan.registry,
+              autonomyMode: plan.request.autonomyMode, wikiMode: plan.request.wikiMode, focus: plan.request.focusPrompt,
+              transport: 'agent-invocation@0.1', reviewId: plan.id, delta: plan.delta, baseRevision: plan.baseRevision,
+              projectNumber: typeof a.project_number === 'string' ? a.project_number : null,
+              allowPartial: a.allow_partial === true, dryRun: Boolean(a.dry_run), push: a.push !== false,
+          });
+        }
         const reg = loadRegistryInput(a, runtime, defaultCwd);
         return runtime.syncAllSurfaces({
           repoPath: typeof a.repo_path === 'string' ? path.resolve(a.repo_path) : defaultCwd,
@@ -477,7 +506,7 @@ function buildToolDefinitions(runtime: NorthstarRuntimeFacade, defaultCwd: strin
     {
       name: 'northstar_swarm_statement',
       description:
-        'Generate a ready-to-run Antigravity /swarm statement and Round 1 / Round 2 prompts for Claude Code, Codex, and Antigravity tailored to the target repo.',
+        'Generate swarm prompts. Only execute=true starts read-only agent turns through the configured invocation provider. Never publishes.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -486,6 +515,8 @@ function buildToolDefinitions(runtime: NorthstarRuntimeFacade, defaultCwd: strin
           repo: repoProp,
           autonomy_mode: { type: 'string', enum: AUTONOMY_MODES },
           peer_mode: { type: 'string', enum: PEER_MODES },
+          execute: { type: 'boolean', description: 'Explicitly run two rounds of read-only reviews in hybrid mode. May consume model usage.' },
+          wiki: { type: 'string', enum: WIKI_PROJECTION_MODES },
           focus_prompt: { type: 'string' },
           promote_tiers: { type: 'array' },
           use_discussions: { type: 'boolean' },
@@ -493,6 +524,19 @@ function buildToolDefinitions(runtime: NorthstarRuntimeFacade, defaultCwd: strin
         },
       },
       handler: (a) => {
+        if (a.execute === true) {
+          const repoPath = typeof a.repo_path === 'string' ? path.resolve(a.repo_path) : defaultCwd;
+          if (a.promote_tiers !== undefined || a.project_number !== undefined || a.use_discussions !== undefined) {
+            return { ok: false, error: 'Run a review without publication settings. Select the project on sync.' };
+          }
+          return runtime.reviews.execute(runtime, {
+            repoPath, repo: workspaceRepo(repoPath, typeof a.repo === 'string' ? a.repo : null),
+            peerMode: (a.peer_mode as PeerMode | undefined) ?? DEFAULT_PEER_MODE,
+            autonomyMode: (a.autonomy_mode as AutonomyMode | undefined) ?? DEFAULT_AUTONOMY_MODE,
+            wikiMode: a.wiki === 'off' ? 'off' : 'auto',
+            focusPrompt: typeof a.focus_prompt === 'string' ? a.focus_prompt : undefined,
+          });
+        }
         return runtime.core.buildSwarmBundle({
           repo: workspaceRepo(defaultCwd),
           autonomyMode: (a.autonomy_mode as AutonomyMode | undefined) ?? DEFAULT_AUTONOMY_MODE,

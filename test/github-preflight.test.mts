@@ -7,6 +7,9 @@ import test, { type TestContext } from 'node:test';
 import { parseRegistryMarkdown } from '../lib/core/registry-codec.mts';
 import { DEFAULT_ROADMAP_REF, createEmptyRegistry, normalizeStep, type RoadmapRegistry } from '../lib/core/types.mts';
 import { NorthstarRuntimeFacade } from '../lib/runtime/github-adapter.mts';
+import { handleRpc } from '../lib/runtime/mcp-server.mts';
+import { AGENT_INVOCATION_CONTRACT } from '../lib/runtime/spi-port.mts';
+import { swarmProvider } from './swarm-fixtures.mts';
 
 const repo = 'acme/demo';
 const issueUrl = 'https://github.com/acme/demo/issues/42';
@@ -43,6 +46,9 @@ case "$1 $2" in
     if [ "$SCENARIO" = wrong-owner ]; then owner=other; fi
     printf '{"data":{"repository":{"projectsV2":{"nodes":[{"number":7,"title":"Roadmap","url":"https://github.com/users/%s/projects/7","closed":false,"public":%s,"viewerCanUpdate":%s}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}\\n' "$owner" "$public" "$canUpdate" ;;
   "api repos/acme/demo/milestones?state=all") echo '[]' ;;
+  "pr list"|"release list") echo '[]' ;;
+  "api repos/acme/demo/pulls/14") echo 'acme/demo' ;;
+  "api repos/acme/demo/pulls/11") exit 1 ;;
   "issue list")
     if [ "$SCENARIO" = list-failed ]; then echo "Cannot list issues" >&2; exit 1; fi
     if [ -f "$FIXTURE/issue" ]; then
@@ -56,6 +62,8 @@ case "$1 $2" in
     if [ "$SCENARIO" = missing-issue ]; then echo "unconfirmed"; exit 0; fi
     echo 42 > "$FIXTURE/issue"
     echo "${issueUrl}" ;;
+  "issue edit") echo "issue edit" >> "$FIXTURE/writes" ;;
+  "issue close") echo "issue close" >> "$FIXTURE/writes" ;;
   "project item-add")
     echo "$*" >> "$FIXTURE/writes"
     case "$SCENARIO" in
@@ -118,7 +126,8 @@ function fixture(t: TestContext, scenario: Scenario): Fixture {
       wikiRemoteUrlForRepo: () => path.join(dir, 'unused.wiki.git'),
       cacheRoot: dir,
     },
-    spiOptions: { env: { HARNESS_SPI_HOME: dir }, workspaceRoot: dir },
+    spiOptions: { env: { HARNESS_SPI_HOME: dir }, workspaceRoot: dir,
+      injected: { [AGENT_INVOCATION_CONTRACT]: swarmProvider() } },
   });
   const registry = createEmptyRegistry(repo);
   registry.steps.push(normalizeStep({
@@ -318,4 +327,84 @@ test('sync refuses an issue number with no local roadmap marker', (t) => {
   const result = f.runtime.syncAllSurfaces({ ...project, registry: f.registry });
   assert.equal(result.ok, false);
   assertNoWrites(f);
+});
+
+test('two-round MCP review is read-only, bound to evidence, and usable only on this session', async t => {
+  const f = fixture(t, 'free');
+  git(process.cwd(), 'commit', '--allow-empty', '-qm', 'Initial');
+  fs.writeFileSync('README.md', 'Reference to https://github.com/other/demo');
+  const init = f.runtime.initRepository(project);
+  assert.ok(init.ok && 'storage' in init && init.storage);
+  const before = f.writes();
+  const request = { repo, repoPath: process.cwd(), wikiMode: 'off', peerMode: 'hybrid', autonomyMode: 'full-auto' } as const;
+  const harvested = f.runtime.harvest(request);
+  assert.ok(harvested.ok && 'keyDocs' in harvested);
+  assert.equal(harvested.keyDocs['README.md'], undefined);
+  const result = await f.runtime.reviews.execute(f.runtime, request);
+  assert.ok(result.ok && result.reviewId, JSON.stringify(result));
+  const reviewId = result.reviewId;
+  assert.equal(result.registry.steps[0]?.consensus.verdict, 'unanimous');
+  const sync = (dryRun: boolean, override = false) => handleRpc({
+    id: 2, jsonrpc: '2.0', method: 'tools/call',
+    params: { name: 'northstar_sync', arguments: { review_id: reviewId, allow_partial: true,
+      project_number: 'none', dry_run: dryRun, ...(override ? { registry: f.registry } : {}) } },
+  }, { runtime: f.runtime });
+  assert.match(JSON.stringify(await sync(false, true)), /replacement inputs/);
+  assert.throws(() => new NorthstarRuntimeFacade().reviews.resolve(f.runtime, reviewId));
+  result.registry.steps[0]!.title = 'Tampered';
+  const preview = JSON.stringify(await sync(true));
+  assert.match(preview, /preview-new-issue/);
+  assert.doesNotMatch(preview, /Tampered/);
+  assert.deepEqual(f.writes(), before);
+  git(process.cwd(), 'commit', '--allow-empty', '-qm', 'Changes');
+  assert.match(JSON.stringify(await sync(false)), /evidence changed/);
+  assert.deepEqual(f.writes(), before);
+  const next = await f.runtime.reviews.execute(f.runtime, request);
+  assert.ok(next.ok && next.reviewId, JSON.stringify(next));
+  const publication = await handleRpc({
+    id: 3, jsonrpc: '2.0', method: 'tools/call',
+    params: { name: 'northstar_sync', arguments: { review_id: next.reviewId, allow_partial: true, project_number: 'none' } },
+  }, { runtime: f.runtime });
+  assert.match(JSON.stringify(publication), /created-issue/);
+  assert.equal(f.writes().filter(w => w === 'issue create').length, 1);
+  assert.throws(() => f.runtime.reviews.resolve(f.runtime, next.reviewId!));
+});
+
+test('unattested consensus and fabricated shipment cannot publish directly', t => {
+  const f = fixture(t, 'free');
+  const step = f.registry.steps[0]!;
+  step.consensus.verdict = 'unanimous';
+  assert.equal(f.runtime.syncAllSurfaces({ ...project, registry: f.registry }).ok, false);
+  step.consensus.verdict = 'unreviewed';
+  step.status = 'shipped';
+  step.shipped_evidence = ['pending'];
+  assert.equal(f.runtime.syncAllSurfaces({ ...project, registry: f.registry }).ok, false);
+  assertNoWrites(f);
+});
+
+test('a human decision needs the exact base, unchanged criteria and verified merged PR before issue closure', async t => {
+  const f = fixture(t, 'free');
+  const initial = f.runtime.syncAllSurfaces({ ...project, registry: f.registry });
+  assert.ok(initial.ok);
+  const base = git(f.remote, 'rev-parse', DEFAULT_ROADMAP_REF);
+  const saved = parseRegistryMarkdown(git(f.remote, 'show', DEFAULT_ROADMAP_REF + ':Roadmap-Registry.md'));
+  const before = f.writes();
+  const step = saved.steps[0]!;
+  step.status = 'shipped';
+  step.shipped_evidence = ['#14'];
+  assert.equal(f.runtime.syncAllSurfaces({ ...project, registry: saved, baseRevision: base }).ok, false);
+  const sync = (citation: string, revision: string, supplyRegistry = false) => handleRpc({
+    jsonrpc: '2.0', id: 2, method: 'tools/call',
+    params: { name: 'northstar_step_upsert', arguments: {
+      step: { id: 'rm-001', status: 'shipped', shipped_evidence: [citation] },
+      base_revision: revision, sync: true, project_number: 'none', allow_partial: true,
+      ...(supplyRegistry ? { registry: saved } : {}),
+    } },
+  }, { runtime: f.runtime });
+  assert.match(JSON.stringify(await sync('#14', base, true)), /replacement registry/);
+  assert.match(JSON.stringify(await sync('#14', base.slice(0, 7))), /full base revision/);
+  assert.match(JSON.stringify(await sync('#11', base)), /Cannot verify completion/);
+  assert.deepEqual(f.writes(), before);
+  assert.match(JSON.stringify(await sync('#14', base)), /updated-issue/);
+  assert.deepEqual(f.writes().slice(-2), ['issue edit', 'issue close']);
 });

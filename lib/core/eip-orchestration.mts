@@ -7,9 +7,10 @@
 // 100% browser-native strict TypeScript — zero Node.js imports.
 
 import type { DomainEventBus } from './event-bus.mts';
-import { DeadLetterChannel, resolveAutonomyPolicy, validateRegistry } from './pipeline.mts';
+import { DeadLetterChannel, hasCompletionInputs, resolveAutonomyPolicy, validateRegistry } from './pipeline.mts';
 import { renderDiscussionBody, renderIssueBody } from './renderers.mts';
 import {
+  CRITIQUE_VOTES,
   DEFAULT_AUTONOMY_MODE,
   DEFAULT_PROMOTE_TIERS,
   SCHEMA_VERSION,
@@ -137,6 +138,7 @@ export function reconcileHumanPins(
   };
   const byId = new Map<string, RoadmapStep>(cloned.steps.map((s) => [s.id, s]));
   const pinEvents: HumanPinEvent[] = [];
+  const conflicted = new Set<string>();
 
   const emitPin = (evt: HumanPinEvent): void => {
     pinEvents.push(evt);
@@ -157,7 +159,21 @@ export function reconcileHumanPins(
     }
 
     const labelNames = (issue.labels ?? []).map((l) => (typeof l === 'string' ? l : l.name));
-    const tierLabel = labelNames.find((n) => n.startsWith('tier:'));
+    const tiers = new Set(labelNames.filter((name) => name.startsWith('tier:')));
+    const horizons = new Set(labelNames.filter((name) => name.startsWith('horizon:')));
+    const parked = labelNames.includes('status:parked');
+    const blocked = labelNames.includes('status:blocked');
+    const pinnedConflict = step.human_pin && (
+      (tiers.size > 0 && !tiers.has(`tier:${step.tier}`)) ||
+      (horizons.size > 0 && !horizons.has(`horizon:${step.horizon}`)) ||
+      (parked && step.status !== 'parked') || (blocked && step.status !== 'blocked')
+    );
+    if (pinnedConflict || tiers.size > 1 || horizons.size > 1 || (parked && blocked)) {
+      conflicted.add(id);
+      emitPin({ id, source: `issue#${issue.number}`, field: 'steering_conflict', from: 'conflicting-labels', to: 'needs-human' });
+      continue;
+    }
+    const [tierLabel] = tiers;
     if (tierLabel) {
       const candidate = tierLabel.slice('tier:'.length);
       if (isStepTier(candidate) && candidate !== step.tier) {
@@ -167,7 +183,7 @@ export function reconcileHumanPins(
       }
     }
 
-    const horizonLabel = labelNames.find((n) => n.startsWith('horizon:'));
+    const [horizonLabel] = horizons;
     if (horizonLabel) {
       const candidate = horizonLabel.slice('horizon:'.length);
       if (isStepHorizon(candidate) && candidate !== step.horizon) {
@@ -177,11 +193,11 @@ export function reconcileHumanPins(
       }
     }
 
-    if (labelNames.includes('status:parked') && step.status !== 'parked') {
+    if (parked && step.status !== 'parked') {
       emitPin({ id, source: `issue#${issue.number}`, field: 'status', from: step.status, to: 'parked' });
       step.status = 'parked';
       step.human_pin = true;
-    } else if (labelNames.includes('status:blocked') && step.status !== 'blocked') {
+    } else if (blocked && step.status !== 'blocked') {
       emitPin({ id, source: `issue#${issue.number}`, field: 'status', from: step.status, to: 'blocked' });
       step.status = 'blocked';
       step.human_pin = true;
@@ -208,12 +224,18 @@ export function reconcileHumanPins(
     const reactions = disc.reactions ?? {};
     const rockets = (reactions.ROCKET ?? 0) + (reactions.rocket ?? 0);
     const thumbsDown = (reactions.THUMBS_DOWN ?? 0) + (reactions.thumbs_down ?? 0);
+    if (rockets > 0 && thumbsDown > 0) {
+      emitPin({ id, source: `discussion#${disc.number}`, field: 'steering_conflict', from: 'conflicting-reactions', to: 'needs-human' });
+      continue;
+    }
+    if (step.human_pin || conflicted.has(id) || step.status === 'shipped' || step.status === 'superseded' ||
+      step.status === 'blocked' || step.status === 'parked') continue;
     if (rockets > 0 && (step.tier === 'maybe-later' || step.tier === 'moonshot' || step.status === 'idea')) {
       emitPin({ id, source: `discussion#${disc.number}`, field: 'reaction_promote', from: step.tier, to: 'very-important' });
       step.tier = 'very-important';
-      if (step.status === 'idea' || step.status === 'parked') step.status = 'proposed';
+      if (step.status === 'idea') step.status = 'proposed';
       step.human_pin = true;
-    } else if (thumbsDown > 0 && step.status !== 'parked' && step.status !== 'superseded') {
+    } else if (thumbsDown > 0) {
       emitPin({ id, source: `discussion#${disc.number}`, field: 'reaction_reject', from: step.status, to: 'parked' });
       step.status = 'parked';
       step.human_pin = true;
@@ -277,6 +299,50 @@ export function buildAgentPrompts({
   };
 }
 
+export type ProposalDecision = Exclude<ConsensusVerdict, 'majority'> | 'rejected';
+
+/** Count one vote per named role. Missing and malformed ballots never imply agreement. */
+export function evaluateProposalVotes(votes: ProposalInput['votes']): ProposalDecision {
+  if (!votes || typeof votes !== 'object' || Array.isArray(votes)) return 'unreviewed';
+  const ballots = Object.entries(votes);
+  if (ballots.some(([role, vote]) =>
+    (role !== 'claude' && role !== 'codex' && role !== 'antigravity') || !CRITIQUE_VOTES.includes(vote))) {
+    return 'unreviewed';
+  }
+  const values = ballots.map(([, vote]) => vote);
+  if (values.includes('ESCALATE_TO_HUMAN')) return 'split-needs-human';
+  if (values.filter((vote) => vote === 'REJECT_NON_GOAL').length >= 2) return 'rejected';
+  const support = values.filter((vote) => vote === 'ENDORSE' || vote === 'REFINE').length;
+  if (support === 3) return 'unanimous';
+  if (support < values.length && (support > 0 || new Set(values).size > 1)) return 'split-needs-human';
+  return 'unreviewed';
+}
+
+function canComplete(repo: string, step: RoadmapStep | undefined, proposal: ProposalInput, decision: ProposalDecision): boolean {
+  if (!step || step.status === 'superseded') return false;
+  if (proposal.votes !== undefined && decision !== 'unanimous') return false;
+  // The same proposal must never redefine what counts as completion.
+  const criteria = proposal.exit_criteria;
+  if (criteria !== undefined && (!Array.isArray(criteria) || criteria.length !== step.exit_criteria.length ||
+    criteria.some((criterion, index) => criterion !== step.exit_criteria[index]))) return false;
+  return hasCompletionInputs(repo, {
+    exit_criteria: step.exit_criteria,
+    shipped_evidence: proposal.shipped_evidence ?? [],
+  });
+}
+
+export interface ProposalBatch {
+  readonly proposals: readonly ProposalInput[];
+  readonly today?: string | undefined;
+}
+
+export interface ProposalMergeResult {
+  readonly registry: RoadmapRegistry;
+  readonly delta: MergeDelta;
+  readonly validation: ValidationResult;
+  readonly deadLetters: ReturnType<DeadLetterChannel['entries']>;
+}
+
 /** EIP Aggregator: correlates tri-agent proposals & votes, enforces human_pin, records DLQ rejections. */
 export class ProposalAggregator {
   readonly #dlq: DeadLetterChannel;
@@ -289,13 +355,8 @@ export class ProposalAggregator {
 
   aggregate(
     baseRegistry: RoadmapRegistry | RoadmapRegistryInput,
-    options: { readonly proposals: readonly ProposalInput[]; readonly today?: string | undefined },
-  ): {
-    readonly registry: RoadmapRegistry;
-    readonly delta: MergeDelta;
-    readonly validation: ValidationResult;
-    readonly deadLetters: readonly ReturnType<DeadLetterChannel['entries']>[number][];
-  } {
+    options: ProposalBatch,
+  ): ProposalMergeResult {
     const today = options.today ?? new Date().toISOString().slice(0, 10);
     const registry: RoadmapRegistry = {
       schema_version: baseRegistry.schema_version ?? SCHEMA_VERSION,
@@ -307,6 +368,7 @@ export class ProposalAggregator {
       steps: (baseRegistry.steps ?? []).map((s) => normalizeStep(s)),
     };
     const byId = new Map<string, RoadmapStep>(registry.steps.map((s) => [s.id, s]));
+    const initialDeadLetterCount = this.#dlq.entries().length;
     const shipped: string[] = [];
     const added: string[] = [];
     const promoted: string[] = [];
@@ -316,35 +378,33 @@ export class ProposalAggregator {
 
     for (const prop of options.proposals) {
       const action = prop.action ?? 'update';
-      const votes = prop.votes ?? {};
-      const voteValues = Object.values(votes);
-      const endorseCount = voteValues.filter((v) => v === 'ENDORSE' || v === 'REFINE').length;
-      const rejectCount = voteValues.filter((v) => v === 'REJECT_NON_GOAL').length;
-      const escalateCount = voteValues.filter((v) => v === 'ESCALATE_TO_HUMAN').length;
-
-      if (rejectCount >= 2) {
+      const decision = evaluateProposalVotes(prop.votes);
+      if (decision === 'rejected') {
         this.#dlq.record('proposal-aggregator', 'majority-rejected-non-goal', `${prop.id ?? 'NEW'}: ${prop.title ?? 'untitled'}`);
         continue;
       }
 
-      let verdict: ConsensusVerdict | undefined = prop.consensus?.verdict;
-      if (voteValues.length > 0) {
-        if (escalateCount > 0 || (endorseCount > 0 && rejectCount > 0)) {
-          verdict = 'split-needs-human';
-        } else if (endorseCount === voteValues.length) {
-          verdict = 'unanimous';
-        } else {
-          verdict = 'majority';
-        }
+      const existing = prop.id ? byId.get(prop.id) : undefined;
+      if (existing && action === 'add') {
+        this.#dlq.record('proposal-aggregator', 'duplicate-step', existing.id);
+        continue;
       }
-
-      if (action === 'add' || !prop.id || prop.id === 'NEW' || !byId.has(prop.id)) {
+      const completion = action === 'mark-shipped' || prop.status === 'shipped';
+      if (existing?.human_pin || existing?.status === 'parked' || existing?.status === 'blocked') {
+        skippedPinned.push(existing.id);
+        continue;
+      }
+      if (completion && !canComplete(registry.repo, existing, prop, decision)) {
+        this.#dlq.record('proposal-aggregator', 'unverified-completion', prop.id ?? 'NEW');
+        continue;
+      }
+      if (!existing) {
         const id = prop.id && prop.id !== 'NEW' && !byId.has(prop.id) ? prop.id : nextStepId(registry.steps);
         const step = normalizeStep({
           ...prop,
           id,
           consensus: {
-            verdict: verdict ?? 'unreviewed',
+            verdict: decision,
             claude: prop.consensus?.claude ?? '',
             codex: prop.consensus?.codex ?? '',
             antigravity: prop.consensus?.antigravity ?? '',
@@ -357,33 +417,16 @@ export class ProposalAggregator {
         continue;
       }
 
-      const existing = byId.get(prop.id);
-      if (!existing) continue;
-
-      if (prop.consensus || verdict !== undefined) {
+      if (prop.consensus || prop.votes !== undefined) {
         existing.consensus = {
-          verdict: verdict ?? existing.consensus.verdict,
+          verdict: prop.votes === undefined ? existing.consensus.verdict : decision,
           claude: prop.consensus?.claude || existing.consensus.claude,
           codex: prop.consensus?.codex || existing.consensus.codex,
           antigravity: prop.consensus?.antigravity || existing.consensus.antigravity,
         };
       }
 
-      if (existing.human_pin) {
-        const attemptedOverride =
-          (prop.tier !== undefined && prop.tier !== existing.tier) ||
-          (prop.horizon !== undefined && prop.horizon !== existing.horizon) ||
-          (prop.status !== undefined && prop.status !== existing.status && action !== 'mark-shipped');
-        if (attemptedOverride) skippedPinned.push(existing.id);
-
-        if (action === 'mark-shipped' && Array.isArray(prop.shipped_evidence) && prop.shipped_evidence.length > 0) {
-          existing.status = 'shipped';
-          existing.shipped_evidence = [...new Set([...existing.shipped_evidence, ...prop.shipped_evidence])];
-          shipped.push(existing.id);
-        }
-        existing.updated_at = today;
-        continue;
-      }
+      if (prop.votes !== undefined && decision !== 'unanimous') continue;
 
       const prevTier = existing.tier;
       const prevStatus = existing.status;
@@ -401,7 +444,7 @@ export class ProposalAggregator {
       if (prop.risk_note) existing.risk_note = prop.risk_note;
       if (Array.isArray(prop.depends_on)) existing.depends_on = [...prop.depends_on];
       if (Array.isArray(prop.synergizes_with)) existing.synergizes_with = [...prop.synergizes_with];
-      if (Array.isArray(prop.exit_criteria) && prop.exit_criteria.length > 0) existing.exit_criteria = [...prop.exit_criteria];
+      if (!completion && Array.isArray(prop.exit_criteria) && prop.exit_criteria.length > 0) existing.exit_criteria = [...prop.exit_criteria];
       if (prop.revisit_trigger !== undefined) existing.revisit_trigger = prop.revisit_trigger;
       if (Array.isArray(prop.shipped_evidence) && prop.shipped_evidence.length > 0) {
         existing.shipped_evidence = [...new Set([...existing.shipped_evidence, ...prop.shipped_evidence])];
@@ -413,7 +456,7 @@ export class ProposalAggregator {
         shipped.push(existing.id);
       } else if (
         action === 'resurface' ||
-        ((prevTier === 'maybe-later' || prevStatus === 'parked') && existing.status !== 'parked' && existing.tier !== 'maybe-later')
+        (prevTier === 'maybe-later' && existing.status !== 'parked' && existing.tier !== 'maybe-later')
       ) {
         resurfaced.push(existing.id);
       } else if (action === 'promote') {
@@ -425,15 +468,16 @@ export class ProposalAggregator {
 
     const delta: MergeDelta = { shipped, added, promoted, resurfaced, updated, skippedPinned };
     const validation = validateRegistry(registry, this.#bus);
-    this.#bus?.emit('proposal:merged', { delta, deadLetterCount: this.#dlq.entries().length });
-    return { registry, delta, validation, deadLetters: this.#dlq.entries() };
+    const deadLetters = this.#dlq.entries().slice(initialDeadLetterCount);
+    this.#bus?.emit('proposal:merged', { delta, deadLetterCount: deadLetters.length });
+    return { registry, delta, validation, deadLetters };
   }
 }
 
 export function mergeProposals(
   baseRegistry: RoadmapRegistry | RoadmapRegistryInput,
-  options: { readonly proposals: readonly ProposalInput[]; readonly today?: string | undefined; readonly bus?: DomainEventBus | undefined },
-) {
+  options: ProposalBatch & { readonly bus?: DomainEventBus | undefined },
+): ProposalMergeResult {
   return new ProposalAggregator({ bus: options.bus }).aggregate(baseRegistry, options);
 }
 
@@ -492,7 +536,7 @@ export class SyncCommandRouter {
           body: renderIssueBody(step, { repo: options.registry.repo, stepToIssue, pageUrls: options.pageUrls }),
           labels: labelsForStep(step),
           milestone: step.github.milestone,
-          closeAsCompleted: step.status === 'shipped',
+          closeAsCompleted: step.status === 'shipped' && hasCompletionInputs(options.registry.repo, step),
           requiresApproval: issueNum === null && !policy.allowsNewIssueCreation,
         });
       }

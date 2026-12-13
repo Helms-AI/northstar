@@ -16,6 +16,14 @@ Orchestrate **Antigravity (Gemini)**, **Claude (Claude Code)**, and **Codex** to
 
 ## 4-Round Execution Protocol
 
+### Verified hybrid execution
+
+After readiness checks and authorization for model usage, prefer the configured `agent-invocation@0.1` provider. Call `northstar_swarm_statement` with `execute: true`, `peer_mode: "hybrid"`, the intended `autonomy_mode` and `focus_prompt`. This performs harvest, independent turns, resumed critique, merge and validation. Inspect the returned evidence, participants and registry. Do not repeat these rounds or retry an installed provider's failed turn via CLI.
+
+For a complete verified result, go directly to Round 4 with the returned `reviewId` as `review_id` on the same MCP connection. Never pass replacement registry data. If the review lacks an ID, report partial findings and stop before publication. Missing evidence, a changed revision, conflicting votes, unresolved dependency fixes and human holds require review.
+
+Use the manual rounds below for prompt generation, live rooms, explicit CLI coordination or the zero-provider fallback. These reports remain previews. Never represent manual coordination as a verified provider session.
+
 ### Round 0 — Recon & Two-Way Reconciliation (`recon` worker)
 1. Call `northstar_status` before harvesting. Check repository permissions, Issues, Projects, Wiki, Discussions and linked open projects. If access fails, report project availability as unknown. Ask about all missing features and choices together using `preflight.prompt`, including permission to enable a wiki and create its first page where needed. Follow `northstar-init` and recheck after approved changes. Never change access or settings or create a project automatically.
 2. Call `northstar_harvest` and review any updated findings. Collect:
@@ -61,6 +69,7 @@ Each agent votes `ENDORSE | REFINE | DEFER_MAYBE_LATER | REJECT_NON_GOAL | ESCAL
 3. Call `northstar_render` to inspect generated Mermaid DAGs, Quadrant Matrix, North Star Scorecard, and `Roadmap-Ideas.md`.
 
 ### Round 4 — Safe Multi-Surface GitHub Sync
+Only proceed with a verified `review_id`. Keep that ID and the project selection unchanged between preview and publication.
 1. Recheck readiness and preview `northstar_sync` with `dry_run: true` and the intended project selector. For full sync use `project_number` as a string of digits or `"auto"` for exactly one eligible open linked project. Omit it or use `"none"` to skip enrollment. Resolve a failed selection before retrying. Use `allow_partial: true` only after explicit acceptance of the listed optional gaps. Required blockers still apply.
 2. On authorized publication, repeat the agreed settings and report only actual transport and votes. Verify issue and discussion links and confirm project membership for existing and newly created issues. Report any failed additions.
 3. Report a crisp executive briefing to the user: Wiki URLs, newly verified shipped items, newly created/updated Issues & Discussions, resurfaced `maybe-later` triggers, and any `split-needs-human` decisions.

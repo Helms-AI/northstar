@@ -1,5 +1,7 @@
 import { checkPayload, ISOLATION_ERROR, repositoryKey, repositoryRoom, requireIsolation } from '../core/repository-isolation.mts';
 import { workspaceRepo, workspacePath } from './workspace.mts';
+import { ReviewSession } from './review.mts';
+import { isDeepStrictEqual } from 'node:util';
 // Node 24 strict TypeScript EIP Channel Adapters wrapping git & gh CLI via execFileSync.
 // Translates external GitHub canonical roadmap storage (`refs/heads/northstar-roadmap`),
 // GitHub Wiki projection, Issues, Labels, Milestones, Discussions (GraphQL),
@@ -16,7 +18,7 @@ import {
   type ReconcileIssueInput,
 } from '../core/eip-orchestration.mts';
 import { RoadmapCoreFacade } from '../core/facade.mts';
-import { resolveAutonomyPolicy } from '../core/pipeline.mts';
+import { completionEvidence, hasCompletionInputs, resolveAutonomyPolicy } from '../core/pipeline.mts';
 import { parseTrajectoryNorthStars, renderRegistryMarkdown } from '../core/registry-codec.mts';
 import {
   CORE_VERSION,
@@ -34,6 +36,7 @@ import {
   type PayloadScanResult,
   type RoadmapRegistry,
   type RoadmapRegistryInput,
+  type RoadmapStep,
   type StepTier,
   type ValidationResult,
   type WikiProjectionMode,
@@ -66,6 +69,7 @@ function runExec(
       encoding: 'utf8',
       stdio: ['pipe', 'pipe', 'pipe'],
       maxBuffer: 16 * 1024 * 1024,
+      timeout: 60_000,
     });
     return { ok: true, stdout: stdout.trim(), stderr: '' };
   } catch (err) {
@@ -114,6 +118,7 @@ export interface MessagingEnvironmentSummary {
 
 export interface InvocationEnvironmentSummary {
   readonly available: boolean;
+  readonly error?: string | undefined;
   readonly provider: string | null;
   readonly targets: readonly AgentInvocationTarget[];
 }
@@ -168,7 +173,7 @@ export function detectEnvironment(options: { readonly spi?: NorthstarSpiClient |
       provider: null,
       targets: [],
     },
-    triAgentReady: claude.available && codex.available,
+    triAgentReady: false,
     hybridBusReady: false,
   };
 }
@@ -202,6 +207,8 @@ export async function detectEnvironmentAsync(spi: NorthstarSpiClient = new North
   const agentBus: BinaryProbe = msgStatus.available
     ? { available: true, version: msgStatus.provider ? `${msgStatus.provider} (${msgStatus.transport})` : null }
     : { available: false, version: null };
+  const ready = invTargets.ok && invTargets.tier !== 'fallback'
+    ? invTargets.targets.filter(t => t.status === 'ready' && t.available) : [];
 
   return {
     git,
@@ -220,11 +227,13 @@ export async function detectEnvironmentAsync(spi: NorthstarSpiClient = new North
       rooms: msgRooms.rooms,
     },
     invocation: {
-      available: invTargets.targets.length > 0,
+      available: ready.length > 0,
+      error: invTargets.error,
       provider: invTargets.provider,
       targets: invTargets.targets,
     },
-    triAgentReady: claude.available && codex.available,
+    triAgentReady: ['claude', 'codex', 'antigravity'].every(role =>
+      ready.some(t => t.harness === role && t.id === role) || ready.filter(t => t.harness === role).length === 1),
     hybridBusReady: msgStatus.available && msgStatus.connected,
   };
 }
@@ -477,8 +486,30 @@ export type ProjectSyncAction = {
   | { readonly action: 'project-sync-error'; readonly issueUrl: string | null; readonly error: string }
 );
 
+function verifiedCompletion(repo: string, step: RoadmapStep, cwd: string): boolean {
+  if (!hasCompletionInputs(repo, step)) return false;
+  return step.shipped_evidence.every(raw => {
+    const ref = completionEvidence(repo, raw);
+    if (!ref) return false;
+    const read = (endpoint: string, query: string): string | null => {
+      const result = runExec('gh', ['api', 'repos/' + repo + '/' + endpoint, '--jq', query], { cwd, allowFail: true });
+      return result.ok ? result.stdout : null;
+    };
+    if (ref.kind === 'pull') {
+      return read('pulls/' + ref.value, 'select(.merged == true) | .base.repo.full_name')?.toLowerCase() === repo.toLowerCase();
+    }
+    if (ref.kind === 'release') {
+      return read('releases/tags/' + ref.value, 'select(.draft == false and .published_at != null) | .tag_name') === ref.value;
+    }
+    const sha = read('commits/' + ref.value, '.sha');
+    return !!sha && /^[a-f0-9]{40}$/.test(sha) && sha.startsWith(ref.value) &&
+      runExec('git', ['merge-base', '--is-ancestor', sha, 'HEAD'], { cwd, allowFail: true }).ok;
+  });
+}
+
 /** GoF Runtime Facade wrapping RoadmapCoreFacade + RoadmapStorageService + SPI & GitHub Channel Adapters. */
 export class NorthstarRuntimeFacade {
+  readonly reviews = new ReviewSession();
   readonly core: RoadmapCoreFacade;
   readonly storage: RoadmapStorageService;
   readonly spi: NorthstarSpiClient;
@@ -492,7 +523,7 @@ export class NorthstarRuntimeFacade {
     } = {},
   ) {
     this.core = new RoadmapCoreFacade(options);
-    this.spi = options.spi ?? new NorthstarSpiClient(options.spiOptions);
+    this.spi = options.spi ?? new NorthstarSpiClient({ workspaceRoot: process.cwd(), ...options.spiOptions });
     this.storage = new RoadmapStorageService({
       bus: this.core.bus,
       dlpSanitizer: this.spi.dlp,
@@ -638,7 +669,7 @@ export class NorthstarRuntimeFacade {
       if (parsedNs.length > 0) registry.north_stars = parsedNs;
     }
 
-    const headSha = runExec('git', ['rev-parse', '--short', 'HEAD'], { cwd: repoPath, allowFail: true }).stdout || null;
+    const headSha = runExec('git', ['rev-parse', '--verify', 'HEAD'], { cwd: repoPath, allowFail: true }).stdout || null;
     const commitLimit = options.commitLimit ?? 40;
     const sinceRange = registry.last_analyzed_sha ? `${registry.last_analyzed_sha}..HEAD` : null;
     let commitsRes = runExec('git', sinceRange ? ['log', '--oneline', `-${commitLimit}`, sinceRange] : ['log', '--oneline', `-${commitLimit}`], {
@@ -689,12 +720,22 @@ export class NorthstarRuntimeFacade {
     const keyDocs: Record<string, string> = {};
     for (const rel of ['README.md', 'AGENTS.md', 'CHANGELOG.md']) {
       const p = path.join(repoPath, rel);
-      if (fs.existsSync(p)) keyDocs[rel] = fs.readFileSync(workspacePath(p), 'utf8').slice(0, 6000);
+      if (!fs.existsSync(p)) continue;
+      const document = fs.readFileSync(workspacePath(p), 'utf8');
+      // Optional documents are indivisible. Never send fragments of a rejected document.
+      try { checkPayload(info.repo, document); } catch { continue; }
+      keyDocs[rel] = document.slice(0, 6000);
     }
 
     checkPayload(info.repo, { commits, prs, issues, releases, discussions: discussionsData.discussions, keyDocs });
     return {
       ok: loaded.ok,
+      pendingImport: loaded.pendingImport === true,
+      evidenceAvailable: commitsRes.ok && prsRes.ok && releasesRes.ok && issuesRes.ok && milestonesRes.ok && discussionsData.ok &&
+        registry.steps.every(step => (step.github.issue === null || issues.some(issue =>
+          issue.number === step.github.issue && extractRoadmapIdFromBody(issue.body ?? '') === step.id)) &&
+          (step.github.discussion === null || discussionsData.discussions.some(disc =>
+            disc.number === step.github.discussion && extractRoadmapIdFromBody(disc.body) === step.id))),
       preflight,
       repo: info,
       headSha,
@@ -872,6 +913,8 @@ export class NorthstarRuntimeFacade {
   }
 
   syncAllSurfaces(options: {
+    readonly reviewId?: string | undefined;
+    readonly humanStepId?: string | undefined;
     readonly allowPartial?: boolean | undefined;
     readonly repoPath?: string | undefined;
     readonly repo?: string | null | undefined;
@@ -920,7 +963,7 @@ export class NorthstarRuntimeFacade {
       ...options.registry,
       repo: info.repo,
       autonomy_mode: autonomyMode,
-      last_run_at: new Date().toISOString(),
+      last_run_at: options.registry.last_run_at ?? new Date().toISOString(),
       north_stars: [...(options.registry.north_stars ?? [])],
       steps: (options.registry.steps ?? []).map((s) => normalizeStep(s)),
     };
@@ -934,16 +977,57 @@ export class NorthstarRuntimeFacade {
     if (!existingSnap.ok) {
       return { ok: false as const, repo: info.repo, storage: existingSnap.storage, error: existingSnap.error };
     }
+    const verifiedShipments = new Set<string>();
+    if (shouldPush) {
+      const reviewed = options.reviewId !== undefined && this.reviews.matches(options.reviewId, registry, options.baseRevision);
+      if ((options.reviewId !== undefined || options.transport) && !reviewed) {
+        return { ok: false as const, error: 'Swarm publication requires a verified review in this session.' };
+      }
+      if (existingSnap.registryParseError || (existingSnap.revision && options.baseRevision !== existingSnap.revision)) {
+        return { ok: false as const, error: 'Read the current canonical registry and supply its full base revision before publishing.' };
+      }
+      const previous = new Map(existingSnap.registry?.steps.map(step => [step.id, step]));
+      const proposed = new Map(registry.steps.map(step => [step.id, step]));
+      for (const [id, before] of previous) {
+        if (!proposed.has(id) && before.consensus.verdict !== 'unreviewed') {
+          return { ok: false as const, error: 'Reviewed steps cannot be removed by replacing the registry.' };
+        }
+        if (id !== options.humanStepId && (before.human_pin || before.status === 'blocked' || before.status === 'parked') &&
+            !isDeepStrictEqual(before, proposed.get(id))) {
+          return { ok: false as const, error: 'Protected roadmap step changed. Resolve human steering before publication.' };
+        }
+      }
+      for (const step of registry.steps) {
+        const before = previous.get(step.id);
+        if (isDeepStrictEqual(before, step)) continue;
+        if (!reviewed && step.id !== options.humanStepId &&
+            (step.consensus.verdict !== 'unreviewed' || step.consensus.claude || step.consensus.codex ||
+             step.consensus.antigravity || before && before.consensus.verdict !== 'unreviewed')) {
+          return { ok: false as const, error: 'Changed reviewed steps require a verified session review.' };
+        }
+        if (step.status === 'shipped' && (!before || before.status !== 'shipped' ||
+            !isDeepStrictEqual(before.shipped_evidence, step.shipped_evidence) ||
+            !isDeepStrictEqual(before.exit_criteria, step.exit_criteria))) {
+          if ((!reviewed && step.id !== options.humanStepId) || !before || !isDeepStrictEqual(before.exit_criteria, step.exit_criteria) ||
+              !verifiedCompletion(info.repo, step, options.repoPath ?? process.cwd())) {
+            return { ok: false as const, error: 'Cannot verify completion against existing criteria and repository evidence.' };
+          }
+          verifiedShipments.add(step.id);
+        }
+      }
+    }
 
+    registry.last_run_at = new Date().toISOString();
     const existingIssuesRes = runExec(
       'gh',
-      ['issue', 'list', '--repo', info.repo, '--state', 'all', '--limit', '150', '--json', 'number,body'],
+      ['issue', 'list', '--repo', info.repo, '--state', 'all', '--limit', '150', '--json', 'number,body,state'],
       { allowFail: true },
     );
     if (!existingIssuesRes.ok) {
       return { ok: false as const, repo: info.repo, preflight, error: 'Unable to verify existing issues. Issue sync stopped to avoid duplicates.' };
     }
-    const existingIssues = existingIssuesRes.ok && existingIssuesRes.stdout ? (JSON.parse(existingIssuesRes.stdout) as Array<{ number: number; body?: string }>) : [];
+    const existingIssues = existingIssuesRes.ok && existingIssuesRes.stdout ? (JSON.parse(existingIssuesRes.stdout) as Array<{ number: number; body?: string; state?: string }>) : [];
+    const closedIssues = new Set(existingIssues.filter(issue => issue.state === 'CLOSED').map(issue => issue.number));
     const existingIssueByStep = new Map<string, number>();
     for (const iss of existingIssues) {
       const rid = extractRoadmapIdFromBody(iss.body ?? '');
@@ -954,6 +1038,9 @@ export class NorthstarRuntimeFacade {
         existingIssueByStep.set(rid, iss.number);
         const step = registry.steps.find((s) => s.id === rid);
         if (step) {
+          if (options.reviewId && step.github.issue !== iss.number) {
+            return { ok: false as const, error: 'Issue linkage changed after review. Harvest again.' };
+          }
           if (step.github.issue != null && step.github.issue !== iss.number) return { ok: false as const, error: ISOLATION_ERROR };
           step.github.issue = iss.number;
         }
@@ -963,17 +1050,31 @@ export class NorthstarRuntimeFacade {
     if (registry.steps.some(step => step.github.issue != null && existingIssueByStep.get(step.id) !== step.github.issue)) {
       return { ok: false as const, error: ISOLATION_ERROR };
     }
+    if (shouldPush) {
+      for (const step of registry.steps) {
+        if (step.status !== 'shipped' || verifiedShipments.has(step.id) ||
+            (step.github.issue !== null && closedIssues.has(step.github.issue)) ||
+            !hasCompletionInputs(info.repo, step)) continue;
+        if (!verifiedCompletion(info.repo, step, options.repoPath ?? process.cwd())) {
+          return { ok: false as const, error: 'Historical completion evidence could not be verified for ' + step.id };
+        }
+      }
+    }
 
     const discData =
       options.useDiscussions !== false && info.hasDiscussionsEnabled
         ? fetchDiscussionsGraphql(info.owner, info.name)
         : { ok: true, categories: [] as { id: string; name: string; slug: string }[], discussions: [] as DiscussionNode[] };
     const existingDiscussionByStep = new Set<string>();
+    if (options.reviewId && !discData.ok) return { ok: false as const, error: 'Cannot recheck reviewed discussions.' };
     for (const d of discData.discussions) {
       const rid = extractRoadmapIdFromBody(d.body);
       if (rid) {
         existingDiscussionByStep.add(rid);
         const step = registry.steps.find((s) => s.id === rid);
+        if (options.reviewId && step && step.github.discussion !== d.number) {
+          return { ok: false as const, error: 'Discussion linkage changed after review. Harvest again.' };
+        }
         if (step) step.github.discussion = d.number;
       }
     }
@@ -1006,6 +1107,10 @@ export class NorthstarRuntimeFacade {
       filesToSave[STANDARD_WIKI_FILES.trajectory] = options.trajectory;
     }
 
+    if (options.reviewId && (existingSnap.pendingImport || existingSnap.storage.conflicts.length ||
+        runExec('git', ['rev-parse', '--verify', 'HEAD'], { cwd: options.repoPath, allowFail: true }).stdout !== registry.last_analyzed_sha)) {
+      return { ok: false as const, error: 'The reviewed snapshot is stale. Review again.' };
+    }
     const saveRes = this.storage.saveCanonical(info, {
       ref: DEFAULT_ROADMAP_REF,
       baseRevision: options.baseRevision,
@@ -1078,8 +1183,9 @@ export class NorthstarRuntimeFacade {
             for (const l of cmd.labels) editArgs.push('--add-label', l);
             if (cmd.milestone) editArgs.push('--milestone', cmd.milestone);
             const res = runExec('gh', editArgs, { allowFail: true });
-            if (cmd.closeAsCompleted) {
-              runExec('gh', ['issue', 'close', String(cmd.issueNumber), '--repo', info.repo, '--reason', 'completed'], { allowFail: true });
+            if (res.ok && cmd.closeAsCompleted && !closedIssues.has(cmd.issueNumber)) {
+              const close = runExec('gh', ['issue', 'close', String(cmd.issueNumber), '--repo', info.repo, '--reason', 'completed'], { allowFail: true });
+              if (!close.ok) issueActions.push({ action: 'issue-close-error', id: cmd.stepId, issue: cmd.issueNumber });
             }
             if (step) step.github.issue = cmd.issueNumber;
             issueActions.push({ action: res.ok ? 'updated-issue' : 'issue-edit-error', id: cmd.stepId, issue: cmd.issueNumber });
@@ -1101,10 +1207,10 @@ export class NorthstarRuntimeFacade {
               step.github.issue = num;
               backlinksChanged = true;
             }
-            if (cmd.closeAsCompleted) {
-              runExec('gh', ['issue', 'close', String(num), '--repo', info.repo, '--reason', 'completed'], { allowFail: true });
-            }
-            issueActions.push({ action: 'created-issue', id: cmd.stepId, issue: num, url: created.stdout, closed: cmd.closeAsCompleted });
+            const closed = cmd.closeAsCompleted &&
+              runExec('gh', ['issue', 'close', String(num), '--repo', info.repo, '--reason', 'completed'], { allowFail: true }).ok;
+            issueActions.push({ action: 'created-issue', id: cmd.stepId, issue: num, url: created.stdout, closed });
+            if (cmd.closeAsCompleted && !closed) issueActions.push({ action: 'issue-close-error', id: cmd.stepId, issue: num });
           } else {
             issueActions.push({ action: 'issue-create-error', id: cmd.stepId, error: created.stderr || created.stdout });
           }
@@ -1214,10 +1320,10 @@ export class NorthstarRuntimeFacade {
     }
 
     const projectError = projectActions.find((entry) => entry.action === 'project-sync-error');
-    const issueFailed = issueActions.some((entry) => entry.action === 'issue-create-error' || entry.action === 'issue-edit-error');
+    const issueFailed = issueActions.some((entry) => entry.action === 'issue-create-error' || entry.action === 'issue-edit-error' || entry.action === 'issue-close-error');
     const discussionFailed = discussionActions.some((entry) => entry.action === 'discussion-error');
     const error = backlinkError ?? projectError?.error
-      ?? (issueFailed ? 'Failed to create or update a GitHub issue.' : undefined)
+      ?? (issueFailed ? 'Failed to create, update or close a GitHub issue.' : undefined)
       ?? (discussionFailed ? 'Failed to create a GitHub discussion.' : undefined)
       ?? (!labelResult.ok ? 'Failed to sync GitHub labels.' : undefined);
     const ok = error === undefined;

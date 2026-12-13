@@ -1,7 +1,7 @@
 {
   "name": "northstar",
   "displayName": "Northstar",
-  "version": "0.5.4",
+  "version": "0.5.5",
   "headline": "Autonomous tri-agent roadmaps, trajectories & webhook routing",
   "summary": "Continuously evolve every repository's roadmap using Antigravity, Claude Code, and Codex — backed by standard GitHub Wikis, Mermaid dependency DAGs, Issues, Discussions, Milestones, Projects v2, and an event-driven EIP webhook router.",
   "marketplace": "ryanhelms/marketplace",
@@ -46,7 +46,7 @@
     {
       "kind": "skill",
       "name": "northstar-swarm",
-      "summary": "Run 4-round tri-agent Scatter-Gather & Cross-Critique across Antigravity, Claude Code, and Codex."
+      "summary": "Run independent read-only reviews and resume each session for critique. Incomplete or conflicting reviews stay in preview."
     },
     {
       "kind": "skill",
@@ -118,6 +118,11 @@
     }
   ],
   "releases": [
+    {
+      "version": "0.5.5",
+      "date": "2026-12-13",
+      "summary": "Verify independent swarm turns, preserve human holds and check reviewed evidence again before publication."
+    },
     {
       "version": "0.5.4",
       "date": "2026-12-13",

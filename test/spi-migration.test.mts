@@ -335,7 +335,7 @@ if (req.op === 'scan-payload') {
     assert.equal(envB.discoveryProvider, 'mock-disc-b');
     assert.equal(envB.claude.version, 'claude 2.0-B');
     assert.equal(envB.codex.version, 'codex 0.9-B');
-    assert.equal(envB.triAgentReady, true);
+    assert.equal(envB.triAgentReady, false, 'two ready harnesses cannot establish three-agent availability');
 
     // Verify agent-messaging@1 dispatch & SpiMessagingWebhookVerifier
     const processor = new WebhookProcessor();

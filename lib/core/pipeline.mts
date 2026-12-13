@@ -23,6 +23,7 @@ import {
   type PayloadSanitizerPort,
   type PayloadScanResult,
   type RoadmapRegistryInput,
+  type RoadmapStepInput,
   type ValidationResult,
 } from './types.mts';
 
@@ -99,6 +100,44 @@ export class DeadLetterChannel {
   entries(): readonly DeadLetterEntry[] {
     return this.#entries;
   }
+}
+
+export type CompletionReference =
+  | { readonly kind: 'commit'; readonly value: string }
+  | { readonly kind: 'pull'; readonly value: number }
+  | { readonly kind: 'release'; readonly value: string };
+
+/** Parse only repository-local references. Existence and completion require runtime verification. */
+export function completionEvidence(repo: string, evidence: string): CompletionReference | null {
+  if (typeof repo !== 'string' || typeof evidence !== 'string') return null;
+  const text = evidence.trim();
+  const link = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/(pull|commit|releases\/tag)\/([^/?#\s]+)\/?$/i.exec(text);
+  if (link && link[1]?.toLowerCase() !== repo.toLowerCase()) return null;
+  const resource = link?.[2]?.toLowerCase();
+  const token = link?.[3] ?? text;
+  const pull = /^(?:PR\s*|([\w.-]+\/[\w.-]+))?#([1-9]\d*)$/i.exec(text);
+  if (pull || resource === 'pull') {
+    if (pull?.[1] && pull[1].toLowerCase() !== repo.toLowerCase()) return null;
+    const digits = pull?.[2] ?? token;
+    const number = Number(digits);
+    return /^[1-9]\d*$/.test(digits) && Number.isSafeInteger(number) ? { kind: 'pull', value: number } : null;
+  }
+  if (!resource || resource === 'commit') {
+    const sha = /^(?:commit\s+)?([0-9a-f]{7,40})$/i.exec(token)?.[1];
+    if (sha && !/^0+$/.test(sha)) return { kind: 'commit', value: sha.toLowerCase() };
+  }
+  if (!resource || resource === 'releases/tag') {
+    const tag = /^(?:release\s+)?(v?\d+\.\d+\.\d+(?:[-+][\w.+-]+)?)$/i.exec(token)?.[1];
+    if (tag) return { kind: 'release', value: tag };
+  }
+  return null;
+}
+
+export function hasCompletionInputs(repo: string, step: RoadmapStepInput): boolean {
+  return Array.isArray(step.exit_criteria) && step.exit_criteria.length > 0 &&
+    step.exit_criteria.every((criterion) => typeof criterion === 'string' && criterion.trim().length > 0) &&
+    Array.isArray(step.shipped_evidence) && step.shipped_evidence.length > 0 &&
+    step.shipped_evidence.every((item) => completionEvidence(repo, item) !== null);
 }
 
 /** GoF Chain of Responsibility stage interface. */
@@ -193,8 +232,8 @@ class SchemaValidationStage implements ValidationStage {
       if (deferred && !step.revisit_trigger) {
         ctx.warnings.push(`${loc}: deferred/moonshot step should declare a revisit_trigger so future swarms know when to resurface it`);
       }
-      if (step.status === 'shipped' && (!Array.isArray(step.shipped_evidence) || step.shipped_evidence.length === 0)) {
-        ctx.warnings.push(`${loc}: shipped step has no shipped_evidence (commit SHA, PR, or release tag)`);
+      if (step.status === 'shipped' && !hasCompletionInputs(registry.repo ?? '', step)) {
+        ctx.warnings.push(`${loc}: shipped step needs exit criteria and repository-local shipped_evidence (commit SHA, PR, or release tag) for automatic issue closure`);
       }
       if (step.status !== 'idea' && (!Array.isArray(step.exit_criteria) || step.exit_criteria.length === 0)) {
         ctx.warnings.push(`${loc}: active/planned step has no exit_criteria for autonomous verification`);

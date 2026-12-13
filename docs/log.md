@@ -2,6 +2,8 @@
 
 ## 2026-12-13
 
+- Version 0.5.5 verifies [swarm execution](architecture/tri-agent-swarm.md), checks evidence before [publishing a review](reference/mcp-and-cli.md#verified-review) and updates the [extension installation example](architecture/agent-bus-extension.md).
+
 - Version 0.5.4 restores [Git URL verification](architecture/wiki-contract.md#repository-ownership) in clean checkouts and checks push-only rewrites in the bare cache.
 
 - Version 0.5.3 enforces [repository isolation](reference/mcp-and-cli.md#repository-isolation) and scopes [messages and queues](architecture/agent-bus-extension.md) to one checkout.

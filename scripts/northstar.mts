@@ -13,6 +13,7 @@ import {
   CORE_VERSION,
   DEFAULT_AUTONOMY_MODE,
   DEFAULT_PEER_MODE,
+  isAutonomyMode,
   STANDARD_LABELS,
   type AutonomyMode,
   type PeerMode,
@@ -90,7 +91,7 @@ Usage:
   northstar validate --file <Roadmap-Registry.md|registry.json>
   northstar render --file <Roadmap-Registry.md|registry.json> [--out-dir <dir>]
   northstar sync --file <Roadmap-Registry.md|registry.json> [--trajectory <Trajectory.md>] [--base-revision <sha>] [--wiki auto|off] [--mode full-auto|wiki-auto|review] [--project auto|none|<num>] [--allow-partial] [--dry-run] [--no-push]
-  northstar swarm-statement [--repo <owner/name>] [--mode full-auto|wiki-auto|review] [--peer-mode hybrid|bus-only|cli-only] [--focus <text>] [--project <num>] [--json]
+  northstar swarm-statement [--repo <owner/name>] [--mode full-auto|wiki-auto|review] [--peer-mode hybrid|bus-only|cli-only] [--focus <text>] [--project <num>] [--json] [--execute] [--wiki auto|off]
   northstar webhook-route --event <github-event> --file <payload.json> [--delivery-id <uuid>]
   northstar template <trajectory|sidebar|labels> [--repo <owner/name>]
 `);
@@ -290,6 +291,27 @@ async function main(): Promise<void> {
   }
 
   if (cmd === 'swarm-statement') {
+    if (flags.execute !== undefined) {
+      const wikiMode = parseWikiMode();
+      if (!wikiMode) return;
+      const mode = flags.mode ?? DEFAULT_AUTONOMY_MODE;
+      if (flags.execute !== true || !isAutonomyMode(mode) || projectNumber !== null ||
+          (flags['peer-mode'] ?? DEFAULT_PEER_MODE) !== 'hybrid' || flags['dry-run'] !== undefined) {
+        console.error('Use --execute alone in hybrid mode without --project or --dry-run. Omit --execute for prompts only.');
+        process.exitCode = 1;
+        return;
+      }
+      const result = await runtime.reviews.execute(runtime, {
+        repoPath: typeof flags['repo-path'] === 'string' ? path.resolve(flags['repo-path']) : process.cwd(),
+        repo: workspaceRepo(), peerMode: 'hybrid', autonomyMode: mode, wikiMode,
+        focusPrompt: typeof flags.focus === 'string' ? flags.focus : undefined,
+      });
+      // CLI invocations do not retain a live review session for publication.
+      const { reviewId: _sessionOnly, ...preview } = result;
+      console.log(JSON.stringify(preview, null, 2));
+      if (!result.ok) process.exitCode = 1;
+      return;
+    }
     const bundle = runtime.core.buildSwarmBundle({
       repo: workspaceRepo(),
       autonomyMode: (typeof flags.mode === 'string' ? flags.mode : DEFAULT_AUTONOMY_MODE) as AutonomyMode,

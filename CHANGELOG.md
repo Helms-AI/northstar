@@ -2,6 +2,15 @@
 
 All notable changes to `northstar` will be documented in this file.
 
+## [0.5.5] - 2026-12-13
+
+### Fixed
+
+- Verify independent read-only reviews and same-session critique through `agent-invocation@0.1`. Use `execute: true` on `northstar_swarm_statement` or `swarm-statement --execute` for an explicit review. Prompt generation stays the default.
+- Keep incomplete or conflicting reviews in preview. Bind verified publication to the original MCP session, reviewed evidence and canonical revision. Live sync of an existing roadmap requires the full base revision.
+- Preserve holds and human pins, verify repository evidence before automated issue closure and report closure failures.
+- Resolve owned local roadmap snapshots from a remote-tracking branch when needed. Omit optional documents that fail repository checks.
+
 ## [0.5.4] - 2026-12-13
 
 ### Fixed

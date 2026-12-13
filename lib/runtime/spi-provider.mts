@@ -1,4 +1,5 @@
-import { checkPayload } from '../core/repository-isolation.mts';
+import { checkPayload, repositoryKey, requireIsolation } from '../core/repository-isolation.mts';
+import { parseStoreMarker } from '../core/storage.mts';
 import { workspaceRepo, workspacePath } from './workspace.mts';
 // Harness SPI v0.2 `context-provider@1` Provider Implementation & Registration Helper for Northstar.
 // Contributes token-budgeted, DLP-scanned workspace Trajectory & Roadmap context on SessionStart
@@ -11,7 +12,7 @@ import type { Readable, Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { analyzeGraph } from '../core/dag.mts';
 import { parseRegistryMarkdown, parseTrajectoryNorthStars } from '../core/registry-codec.mts';
-import { CORE_VERSION, DEFAULT_ROADMAP_REF, STANDARD_WIKI_FILES, type RoadmapRegistry } from '../core/types.mts';
+import { CORE_VERSION, DEFAULT_ROADMAP_REF, STANDARD_WIKI_FILES, STORE_MARKER_FILE, type RoadmapRegistry } from '../core/types.mts';
 import {
   CONTEXT_PROVIDER_CONTRACT,
   CONTEXT_PROVIDER_VERSION,
@@ -105,10 +106,19 @@ function loadLocalNorthstarPages(repoRoot: string): {
     }
   }
 
-  if (!trajectory || !registryRaw) {
-    if (fs.existsSync(path.join(repoRoot, '.git'))) {
-      if (!trajectory) trajectory = tryReadLocalGitBlob(repoRoot, DEFAULT_ROADMAP_REF, STANDARD_WIKI_FILES.trajectory);
-      if (!registryRaw) registryRaw = tryReadLocalGitBlob(repoRoot, DEFAULT_ROADMAP_REF, STANDARD_WIKI_FILES.registry);
+  // Pin both blobs to one locally available commit, even if fetch advances origin.
+  if (!trajectory && !registryRaw && fs.existsSync(path.join(repoRoot, '.git'))) {
+    for (const ref of [DEFAULT_ROADMAP_REF, 'refs/remotes/origin/northstar-roadmap']) {
+      let oid: string;
+      try {
+        oid = execFileSync('git', ['-C', repoRoot, 'rev-parse', '--verify', ref + '^{commit}'],
+          { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 1500 }).trim();
+      } catch { continue; }
+      const marker = parseStoreMarker(tryReadLocalGitBlob(repoRoot, oid, STORE_MARKER_FILE));
+      requireIsolation(!!marker && repositoryKey(marker.repo) === workspaceRepo(repoRoot));
+      trajectory = tryReadLocalGitBlob(repoRoot, oid, STANDARD_WIKI_FILES.trajectory);
+      registryRaw = tryReadLocalGitBlob(repoRoot, oid, STANDARD_WIKI_FILES.registry);
+      break;
     }
   }
   return { trajectory, registryRaw };

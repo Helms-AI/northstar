@@ -5,9 +5,9 @@ description: Complete reference for Northstar MCP server tools, subscribable res
 status: stable
 tags: [reference, mcp, cli, tools]
 generated:
-  by: northstar/0.5.4
-  at: "2026-12-13T06:26:00Z"
-stale_after: "2027-06-11T06:26:00Z"
+  by: northstar/0.5.5
+  at: "2026-12-13T20:20:00Z"
+stale_after: "2027-06-11T20:20:00Z"
 ---
 
 # MCP Tools & CLI Reference
@@ -37,9 +37,23 @@ Checks also apply to previews and partial setup. They catch structured identitie
 | `northstar_merge` | *(MCP)* | EIP `ProposalAggregator` merging tri-agent Round 1/Round 2 proposals & votes while protecting `human_pin` |
 | `northstar_step_upsert` | *(MCP)* | Pin, create or update a step. With `sync: true`, the same preflight checks, `project_number` and `allow_partial` settings apply as on sync. |
 | `northstar_sync` | `sync --file <path> [--base-revision <sha>] [--wiki auto\|off] [--mode full-auto\|wiki-auto\|review] [--project <number\|auto\|none>] [--allow-partial] [--dry-run] [--no-push]` | Check readiness and sync the registry to GitHub. Only full sync with a selected project adds eligible issues to that project. |
-| `northstar_swarm_statement` | `swarm-statement` | Emit customized Antigravity `/swarm` statement and Claude/Codex/Antigravity Round 1–2 prompts |
+| `northstar_swarm_statement` | `swarm-statement [--execute] [--wiki auto\|off]` | Emit prompts by default. Explicit execution runs a read-only [verified review](#verified-review). |
 | `northstar_webhook_route` | `webhook-route --event <e> --file <p>` | Route incoming GitHub Webhooks through the EIP Content-Based Router |
 | *(SPI Provider)* | `spi-provider` / `spi-register` | Serve `context-provider@1` (`collect`, `spi.ping`) over NDJSON stdio and register provider descriptor in `$HARNESS_SPI_HOME` |
+
+## Verified review
+
+Check readiness first. Only request execution when model usage is authorized. Use `northstar_swarm_statement` with `{"execute":true,"peer_mode":"hybrid"}`. The CLI equivalent `node scripts/northstar.mts swarm-statement --execute` prints a preview and exits. Both require a canonical roadmap, trajectory and readable evidence. Use separate prompt generation for bus-only and CLI-only coordination.
+
+Inspect the [independent reviews](../architecture/tri-agent-swarm.md) and merged registry. An incomplete or conflicting review has no publication ID. Never reconstruct participation by passing a list of votes to sync.
+
+1. Keep the same MCP server running. Pass the returned `reviewId` as `review_id` to `northstar_sync` with `dry_run: true` and the intended `project_number`.
+2. After authorization repeat with `dry_run: false`. Only `project_number`, `allow_partial`, `push` and `dry_run` may accompany the ID. Review mode remains a preview. A new review replaces the previous ID.
+3. If the repository commit, roadmap revision, trajectory or captured evidence changes, repeat the review. A restarted server has no saved review IDs.
+
+For direct live sync of an existing roadmap, pass the full `storageRevision` from harvest as `base_revision` or `--base-revision`. Direct input cannot assert new swarm verdicts. Use `northstar_step_upsert` for explicit human decisions. With `sync: true`, omit `registry` to read the canonical revision. Supply `base_revision` to pin a previous preview.
+
+SessionStart reads local pages or a single owned roadmap commit from the local branch or its origin tracking ref. It never fetches. Harvest omits an optional document in full when it contains out-of-scope references.
 
 ## GitHub preflight
 

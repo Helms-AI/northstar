@@ -739,6 +739,7 @@ export class SwarmStatementRendererStrategy implements ArtifactRendererStrategy<
       '5. **Idempotent GitHub Sync:** Always match Roadmap Issues & Discussions by `<!-- roadmap-id: rm-NNN -->` so zero duplicates are ever created.',
       '',
       '## Swarm Roster & 4-Round EIP Scatter-Gather Protocol',
+      'When agent usage is authorized and hybrid invocation is ready, call `northstar_swarm_statement` with `execute: true` and the intended focus and autonomy mode. This performs recon, independent turns, critique and merge. Inspect the result instead of repeating the rounds.',
       '1. **Round 0 (`recon` worker):** Call `northstar_harvest` to collect Wiki (`Trajectory.md`, `Roadmap-Registry.md`, `Roadmap-Log.md`), git commits since `last_analyzed_sha`, merged/open PRs, releases, issues (reconciling human label pins), milestones, Discussions + emoji reactions, and GitHub Projects v2 state. Probe installed harnesses via `harness-discovery@1` SPI (`detect`) and live peers/rooms via `agent-messaging@1` SPI (`peers`, `rooms`) when `PEER_MODE != cli-only`.',
       '2. **Round 1 (Scatter-Gather Independent Generation — Zero Groupthink):**',
       '   - `claude-strategist`: Live `agent-messaging@1` peer (`send`) OR `agent-invocation@0.1` SPI (`invoke-turn` / `fanout`, falling back to read-only `claude -p --session-id <UUID>` when no SPI invocation provider is registered).',
@@ -746,7 +747,7 @@ export class SwarmStatementRendererStrategy implements ArtifactRendererStrategy<
       '   - `antigravity-explorer`: Independent Antigravity worker exploring divergent `moonshot`/`maybe-later` bets, synergies, and "Challenge the Trajectory" questions.',
       '3. **Round 2 (Cross-Critique Debate):** Resume the exact same sessions via `agent-invocation@0.1` (`invoke-turn` with `sessionId` or `list-sessions`) or continue via `agent-messaging@1` (`send`/`rooms`), falling back to CLI resume (`claude -p --resume <UUID>` / `codex exec resume`) only when zero invocation providers exist. Each agent votes `ENDORSE | REFINE | DEFER_MAYBE_LATER | REJECT_NON_GOAL | ESCALATE_TO_HUMAN`. Genuine splits surface as `split-needs-human`.',
       '4. **Round 3 (Aggregator, Memento & Validation):** Run `northstar_merge`, verify via `northstar_validate`, and render deterministic Markdown/Mermaid artifacts via `northstar_render`.',
-      '5. **Round 4 (Content-Based Channel Sync via `northstar_sync`):** Execute `SyncCommand[]` under `AUTONOMY_MODE` (`full-auto` pushes `.wiki.git`, syncs standard labels, Milestones, idempotent Issues, Discussions, and Projects v2, then back-links URLs into `Roadmap-Registry.md` & `Roadmap.md`).',
+      '5. **Round 4:** Without a verified reviewId keep the report in preview. Otherwise call `northstar_sync` in the same session with `review_id`, `dry_run: true` and the agreed project selector. Publish only under the authorized policy. Never substitute a registry for a missing review.',
       '',
     ].join('\n');
   }

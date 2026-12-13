@@ -63,5 +63,5 @@ Use the `northstar` MCP server or `node scripts/northstar.mts <cmd>` where a CLI
 - `northstar_merge` — Merge tri-agent Round 1/Round 2 proposals & votes while honoring `human_pin: true`.
 - `northstar_step_upsert` — Directly pin, add, or update a single roadmap step.
 - `northstar_sync` / `sync` — Publish validated changes across GitHub Wiki, Labels, Milestones, Issues, Discussions, and Projects v2.
-- `northstar_swarm_statement` / `swarm-statement` — Generate a customized Antigravity `/swarm` statement and per-agent Round 1/Round 2 prompts.
+- `northstar_swarm_statement` / `swarm-statement` — Generate prompts. With authorized model usage, `execute: true` runs a read-only hybrid review. CLI `--execute` only previews. For verified publication use the returned MCP `reviewId` as `review_id` in the same session.
 - `northstar_webhook_route` / `webhook-route` — Route incoming GitHub Webhooks through the EIP Content-Based Router (HMAC-SHA256, deduplication, anti-loop filter, multi-target dispatches).

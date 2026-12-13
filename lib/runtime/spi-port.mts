@@ -23,6 +23,7 @@ import {
   type PayloadScanResult,
 } from '../core/types.mts';
 import { WebCryptoMessagingWebhookVerifier } from '../core/webhook-router.mts';
+import { decodeFanout, decodeSessions, decodeTargets, decodeTurn } from './invocation-codec.mts';
 
 export const SPI_VERSION = '0.2' as const;
 export const HARNESS_DISCOVERY_CONTRACT = 'harness-discovery@1' as const;
@@ -185,6 +186,7 @@ interface ResolvedPlan {
   readonly tier: ResolutionTier;
   readonly directive: string;
   readonly disabled: boolean;
+  readonly absent?: boolean;
   readonly candidates: readonly ResolvedCandidate[];
 }
 
@@ -305,16 +307,25 @@ export interface AgentInvocationTarget {
   readonly transport: string | null;
 }
 
+export interface AgentInvocationListTargetsParams {
+  readonly harness?: string | null | undefined;
+  readonly includeUnavailable?: boolean | undefined;
+}
+
 export interface AgentInvocationListTargetsResult {
   readonly ok: boolean;
   readonly provider: string | null;
   readonly tier: ResolutionTier;
   readonly defaultTarget: string | null;
   readonly targets: readonly AgentInvocationTarget[];
+  readonly error?: string;
 }
 
 export interface AgentInvocationTurnParams {
   readonly target: string;
+  /** Local binding check, never sent to the provider. */
+  readonly expectedProvider?: string | undefined;
+  readonly model?: string | null | undefined;
   readonly prompt: string;
   readonly sessionId?: string | null | undefined;
   readonly cwd?: string | null | undefined;
@@ -329,12 +340,17 @@ export interface AgentInvocationTurnResult {
   readonly tier: ResolutionTier;
   readonly sessionId: string | null;
   readonly output: string;
+  readonly model?: string | null;
+  readonly durationMs?: number | null;
+  readonly exitCode?: number | null;
+  readonly truncated?: boolean;
   readonly fallback: boolean;
   readonly error?: string | undefined;
 }
 
 export interface AgentInvocationFanoutParams {
   readonly targets: readonly string[];
+  readonly maxConcurrency?: number | undefined;
   readonly prompt: string;
   readonly cwd?: string | null | undefined;
   readonly readOnly?: boolean | undefined;
@@ -347,6 +363,8 @@ export interface AgentInvocationFanoutResult {
   readonly tier: ResolutionTier;
   readonly results: readonly AgentInvocationTurnResult[];
   readonly fallback: boolean;
+  readonly error?: string;
+  readonly durationMs?: number | null;
 }
 
 export interface AgentInvocationSessionRecord {
@@ -358,18 +376,25 @@ export interface AgentInvocationSessionRecord {
   readonly updatedAt: string | null;
 }
 
+export interface AgentInvocationListSessionsParams {
+  readonly target?: string | null | undefined;
+  readonly status?: 'active' | 'idle' | 'completed' | 'failed' | 'unknown' | undefined;
+  readonly limit?: number | undefined;
+}
+
 export interface AgentInvocationListSessionsResult {
   readonly ok: boolean;
   readonly provider: string | null;
   readonly tier: ResolutionTier;
   readonly sessions: readonly AgentInvocationSessionRecord[];
+  readonly error?: string;
 }
 
 export interface AgentInvocationPort {
-  listTargets(): Promise<AgentInvocationListTargetsResult>;
+  listTargets(options?: AgentInvocationListTargetsParams): Promise<AgentInvocationListTargetsResult>;
   invokeTurn(params: AgentInvocationTurnParams): Promise<AgentInvocationTurnResult>;
   fanout(params: AgentInvocationFanoutParams): Promise<AgentInvocationFanoutResult>;
-  listSessions(options?: { readonly target?: string | null | undefined; readonly limit?: number | undefined }): Promise<AgentInvocationListSessionsResult>;
+  listSessions(options?: AgentInvocationListSessionsParams): Promise<AgentInvocationListSessionsResult>;
 }
 
 export interface DlpRedactResult {
@@ -568,7 +593,8 @@ export function listSpiProviders(contractId: string, env: NodeJS.ProcessEnv = pr
     if (!ent.isFile() || !ent.name.endsWith('.json')) continue;
     const file = path.join(dir, ent.name);
     const descriptor = readJsonSafe<SpiProviderDescriptor>(file);
-    if (!descriptor || typeof descriptor !== 'object' || !descriptor.id || descriptor.contract !== contractId) continue;
+    if (!descriptor || typeof descriptor !== 'object' || typeof descriptor.id !== 'string' || !descriptor.id.trim() ||
+        descriptor.contract !== contractId || (descriptor.features !== undefined && !Array.isArray(descriptor.features))) continue;
     const contractVersion = descriptor.contractVersion
       ? String(descriptor.contractVersion).trim()
       : defaultVersionForContract(contractId);
@@ -708,6 +734,9 @@ function resolveCandidates(
     if (envVal) {
       const hit = eligible.find((c) => c.id === envVal);
       if (hit) return { contract: contractId, tier: 'env', directive: envVal, disabled: false, candidates: [hit] };
+      if (contractId === AGENT_INVOCATION_CONTRACT) {
+        return { contract: contractId, tier: 'env', directive: envVal, disabled: false, candidates: [] };
+      }
     }
     if (wsBind) {
       const pref = wsBind.preferred ?? (wsBind.provider ? [wsBind.provider] : []);
@@ -715,15 +744,27 @@ function resolveCandidates(
         const hit = eligible.find((c) => c.id === id);
         if (hit) return { contract: contractId, tier: 'workspace', directive: id, disabled: false, candidates: [hit] };
       }
+      if (contractId === AGENT_INVOCATION_CONTRACT && wsBind.provider) {
+        return { contract: contractId, tier: 'workspace', directive: wsBind.provider, disabled: false, candidates: [] };
+      }
     }
     if (userBind?.provider) {
       const hit = eligible.find((c) => c.id === userBind.provider);
       if (hit) return { contract: contractId, tier: 'user-binding', directive: userBind.provider, disabled: false, candidates: [hit] };
+      if (contractId === AGENT_INVOCATION_CONTRACT) {
+        return { contract: contractId, tier: 'user-binding', directive: userBind.provider, disabled: false, candidates: [] };
+      }
     }
-    if (eligible[0]) {
-      return { contract: contractId, tier: 'auto-priority', directive: eligible[0].id, disabled: false, candidates: [eligible[0]] };
+    const selected = contractId === AGENT_INVOCATION_CONTRACT
+      ? eligible.find(candidate => candidate.id === 'harness-router') ?? eligible[0] : eligible[0];
+    if (selected) {
+      return { contract: contractId, tier: 'auto-priority', directive: selected.id, disabled: false, candidates: [selected] };
     }
-    return { contract: contractId, tier: 'fallback', directive: 'builtin', disabled: false, candidates: [] };
+    // A disabled, malformed or incompatible descriptor is not an absent provider.
+    const directory = path.join(resolveSpiHome(env), 'contracts', contractSlug(contractId), 'providers');
+    const absent = contractId === AGENT_INVOCATION_CONTRACT && !wsBind?.preferred?.length &&
+      !entries.length && (!fs.existsSync(directory) || !fs.readdirSync(directory).some(file => file.endsWith('.json')));
+    return { contract: contractId, tier: 'fallback', directive: 'builtin', disabled: false, candidates: [], absent };
   }
 
   const explicitOrder = envVal
@@ -884,6 +925,7 @@ function parseWireResponse<TResult>(
   providerId: string,
   code: number | null,
   stderr: string,
+  request?: SpiWireRequest,
 ): { readonly ok: boolean; readonly result?: TResult | undefined; readonly error?: SpiError | undefined } {
   const trimmed = stdout.trim();
   if (!trimmed) {
@@ -898,7 +940,7 @@ function parseWireResponse<TResult>(
   let parsed: Readonly<Record<string, unknown>>;
   try {
     const lines = trimmed.split('\n').filter(Boolean);
-    parsed = JSON.parse(lines[lines.length - 1] ?? '') as Readonly<Record<string, unknown>>;
+    parsed = asRecord(JSON.parse(lines[lines.length - 1] ?? ''));
   } catch (err) {
     return {
       ok: false,
@@ -907,6 +949,11 @@ function parseWireResponse<TResult>(
         message: `Invalid JSON response from "${providerId}": ${err instanceof Error ? err.message : String(err)}`,
       },
     };
+  }
+  if (request?.contract === AGENT_INVOCATION_CONTRACT &&
+      (parsed.spi !== SPI_VERSION || parsed.id !== request.id || parsed.provider !== providerId ||
+      (parsed.ok === true && (parsed.error != null || !('result' in parsed))))) {
+    return { ok: false, error: { code: 'SCHEMA_MISMATCH', message: 'Uncorrelated invocation response' } };
   }
   if (parsed.ok === false) {
     const e = asRecord(parsed.error);
@@ -950,6 +997,17 @@ function invokeExecSync<TResult>(
   return parseWireResponse<TResult>(res.stdout ?? '', entry.id, res.status, res.stderr ?? '');
 }
 
+const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+
+/** A turn uses its own budget in place of the short discovery default. Respect explicit transport caps. */
+function transportRequest(entry: SpiProviderEntry, op: string, params: SpiWireRequest['params'],
+  workspaceRoot: string | null, configured: number | undefined, defaultMs: number): SpiWireRequest {
+  const turn = entry.contract === AGENT_INVOCATION_CONTRACT && typeof params.timeoutMs === 'number' ? params.timeoutMs : null;
+  const cap = configured && Number.isSafeInteger(configured) && configured > 0 ? configured : (turn ?? defaultMs);
+  const timeout = Math.min(cap, turn ?? cap, 2_147_483_647);
+  return buildWireRequest(entry.contract, entry.contractVersion, op, turn ? { ...params, timeoutMs: timeout } : params, workspaceRoot, timeout);
+}
+
 async function invokeExecAsync<TResult>(
   entry: SpiProviderEntry,
   op: string,
@@ -961,8 +1019,8 @@ async function invokeExecAsync<TResult>(
   if (!cfg?.command) {
     return { ok: false, error: { code: 'UNAVAILABLE', message: 'Exec transport not configured' } };
   }
-  const timeoutMs = Math.max(100, Number(cfg.timeoutMs) || 3000);
-  const req = buildWireRequest(entry.contract, entry.contractVersion, op, params, workspaceRoot, timeoutMs);
+  const req = transportRequest(entry, op, params, workspaceRoot, cfg.timeoutMs, 3000);
+  const timeoutMs = req.context.deadlineMs ?? 3000;
 
   return new Promise((resolve) => {
     let stdout = '';
@@ -987,17 +1045,30 @@ async function invokeExecAsync<TResult>(
       }
       finish({ ok: false, error: { code: 'TIMEOUT', message: `Provider "${entry.id}" timed out after ${timeoutMs}ms`, retryable: true } });
     }, timeoutMs);
-    child.stdout.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString('utf8');
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+      if (settled) return;
+      stdout += chunk;
+      if (entry.contract === AGENT_INVOCATION_CONTRACT && Buffer.byteLength(stdout) > MAX_RESPONSE_BYTES) {
+        child.kill('SIGKILL');
+        finish({ ok: false, error: { code: 'SCHEMA_MISMATCH', message: 'Invocation response too large' } });
+      }
     });
     child.stderr.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString('utf8');
+      if (stderr.length < 4096) stderr += chunk.toString('utf8', 0, 4096);
     });
     child.on('error', (err) => {
       finish({ ok: false, error: { code: 'UNAVAILABLE', message: err.message, retryable: true } });
     });
     child.on('close', (code) => {
-      finish(parseWireResponse<TResult>(stdout, entry.id, code, stderr));
+      if (entry.contract === AGENT_INVOCATION_CONTRACT && code !== 0) {
+        finish({ ok: false, error: { code: 'UNAVAILABLE', message: 'Invocation provider exited unsuccessfully' } });
+        return;
+      }
+      finish(parseWireResponse<TResult>(stdout, entry.id, code, stderr, req));
+    });
+    child.stdin.on('error', () => {
+      child.kill('SIGKILL');
+      finish({ ok: false, error: { code: 'UNAVAILABLE', message: 'Provider stopped reading requests' } });
     });
     child.stdin.end(`${JSON.stringify(req)}\n`);
   });
@@ -1014,8 +1085,8 @@ async function invokeIpcAsync<TResult>(
   if (!cfg) {
     return { ok: false, error: { code: 'UNAVAILABLE', message: 'IPC transport not configured' } };
   }
-  const timeoutMs = Math.max(100, Number(cfg.timeoutMs) || 1500);
-  const req = buildWireRequest(entry.contract, entry.contractVersion, op, params, workspaceRoot, timeoutMs);
+  const req = transportRequest(entry, op, params, workspaceRoot, cfg.timeoutMs, 1500);
+  const timeoutMs = req.context.deadlineMs ?? 1500;
 
   if (cfg.protocol === 'unix' && cfg.socketPath) {
     const target = expandTilde(cfg.socketPath, env);
@@ -1040,11 +1111,15 @@ async function invokeIpcAsync<TResult>(
       sock.on('connect', () => {
         sock.write(`${JSON.stringify(req)}\n`);
       });
-      sock.on('data', (chunk: Buffer) => {
-        buf += chunk.toString('utf8');
+      sock.setEncoding('utf8').on('data', (chunk: string) => {
+        buf += chunk;
+        if (entry.contract === AGENT_INVOCATION_CONTRACT && Buffer.byteLength(buf) > MAX_RESPONSE_BYTES) {
+          finish({ ok: false, error: { code: 'SCHEMA_MISMATCH', message: 'Invocation response too large' } });
+          return;
+        }
         const nl = buf.indexOf('\n');
         if (nl !== -1) {
-          finish(parseWireResponse<TResult>(buf.slice(0, nl), entry.id, 0, ''));
+          finish(parseWireResponse<TResult>(buf.slice(0, nl), entry.id, 0, '', req));
         }
       });
       sock.on('error', (err) => {
@@ -1076,18 +1151,28 @@ async function invokeIpcAsync<TResult>(
         },
         (res) => {
           let raw = '';
-          res.on('data', (d: Buffer) => {
-            raw += d.toString('utf8');
+          res.setEncoding('utf8').on('data', (d: string) => {
+            raw += d;
+            if (entry.contract === AGENT_INVOCATION_CONTRACT && Buffer.byteLength(raw) > MAX_RESPONSE_BYTES) {
+              resolve({ ok: false, error: { code: 'SCHEMA_MISMATCH', message: 'Invocation response too large' } });
+              res.destroy();
+            }
           });
+          res.on('error', () => resolve({ ok: false, error: { code: 'UNAVAILABLE', message: 'IPC response interrupted' } }));
           res.on('end', () => {
-            resolve(parseWireResponse<TResult>(raw, entry.id, res.statusCode ?? 0, ''));
+            if (entry.contract === AGENT_INVOCATION_CONTRACT && (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300)) {
+              resolve({ ok: false, error: { code: 'UNAVAILABLE', message: 'Invocation IPC request failed' } });
+              return;
+            }
+            resolve(parseWireResponse<TResult>(raw, entry.id, res.statusCode ?? 0, '', req));
           });
         },
       );
-      request.on('timeout', () => {
+      const deadline = setTimeout(() => {
         request.destroy();
         resolve({ ok: false, error: { code: 'TIMEOUT', message: `HTTP IPC timed out after ${timeoutMs}ms`, retryable: true } });
-      });
+      }, timeoutMs);
+      request.on('close', () => clearTimeout(deadline));
       request.on('error', (err) => {
         resolve({ ok: false, error: { code: 'UNAVAILABLE', message: err.message, retryable: true } });
       });
@@ -1112,7 +1197,10 @@ async function invokeEntryAsync<TResult>(
       : [desc.transport];
 
   let lastErr: SpiError = { code: 'UNAVAILABLE', message: `No usable transport for "${op}"` };
+  const executesTurn = entry.contract === AGENT_INVOCATION_CONTRACT && (op === 'invoke-turn' || op === 'fanout');
   for (const kind of route) {
+    // A static snapshot cannot execute a turn. Avoid replaying a failed dispatch over another transport.
+    if (executesTurn && kind !== 'exec' && kind !== 'ipc') continue;
     if (kind === 'state') {
       const out = invokeStateSync<TResult>(entry, op, params, env);
       if (out.ok) return { ok: true, transport: 'state', result: out.result };
@@ -1130,7 +1218,7 @@ async function invokeEntryAsync<TResult>(
       if (out.ok) return { ok: true, transport: 'ipc', result: out.result };
       lastErr = out.error ?? lastErr;
     }
-    if (lastErr.code === 'INVALID_PARAMS') break;
+    if (executesTurn || lastErr.code === 'INVALID_PARAMS') break;
   }
   return { ok: false, transport: desc.transport, error: lastErr };
 }
@@ -1140,6 +1228,7 @@ async function invokeSingleton<TResult>(
   op: string,
   params: Readonly<Record<string, unknown>>,
   options: SpiResolutionOptions,
+  expectedProvider?: string,
 ): Promise<SpiInvokeResult<TResult>> {
   const env = options.env ?? process.env;
   const workspaceRoot = options.workspaceRoot ?? null;
@@ -1149,18 +1238,32 @@ async function invokeSingleton<TResult>(
   }
   const winner = plan.candidates[0];
   if (!winner) {
-    return { ok: false, provider: null, tier: plan.tier, error: { code: 'UNAVAILABLE', message: `No provider for ${contractId}` } };
+    const code = plan.absent && expectedProvider === undefined ? 'NO_PROVIDER' : 'UNAVAILABLE';
+    return { ok: false, provider: null, tier: plan.tier, error: { code, message: `No provider for ${contractId}` } };
+  }
+  if (expectedProvider !== undefined && expectedProvider !== winner.id) {
+    return { ok: false, provider: winner.id, tier: plan.tier, error: { code: 'PROVIDER_CHANGED', message: 'Invocation binding changed' } };
+  }
+  if (contractId === AGENT_INVOCATION_CONTRACT && (winner.kind === 'registry' || winner.provider.features) &&
+      !winner.features.includes(op)) {
+    return { ok: false, provider: winner.id, tier: plan.tier, error: { code: 'UNSUPPORTED_OP', message: 'Unsupported invocation operation' } };
   }
   if (winner.kind === 'injected') {
+    let timer: NodeJS.Timeout | undefined;
     try {
-      const res = (await winner.provider.invoke(op, params)) as TResult;
+      const pending = winner.provider.invoke(op, params);
+      const res = contractId === AGENT_INVOCATION_CONTRACT
+        ? await Promise.race([pending, new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('TIMEOUT')), typeof params.timeoutMs === 'number' ? params.timeoutMs : 3000);
+          })])
+        : await pending;
       return {
         ok: true,
         provider: winner.id,
         contractVersion: winner.contractVersion,
         tier: plan.tier,
         transport: 'injected',
-        result: res,
+        result: res as TResult,
       };
     } catch (err) {
       return {
@@ -1169,8 +1272,10 @@ async function invokeSingleton<TResult>(
         contractVersion: winner.contractVersion,
         tier: plan.tier,
         transport: 'injected',
-        error: { code: 'INTERNAL', message: err instanceof Error ? err.message : String(err) },
+        error: { code: err instanceof Error && err.message === 'TIMEOUT' ? 'TIMEOUT' : 'INTERNAL', message: err instanceof Error ? err.message : String(err) },
       };
+    } finally {
+      clearTimeout(timer);
     }
   }
   const out = await invokeEntryAsync<TResult>(winner.entry, op, params, env, workspaceRoot);
@@ -1538,181 +1643,75 @@ export class SpiAgentInvocationAdapter implements AgentInvocationPort {
     this.#discovery = options.discovery ?? new SpiHarnessDiscoveryAdapter(options);
   }
 
-  async listTargets(
-    options: { readonly harness?: string | null | undefined; readonly includeUnavailable?: boolean | undefined } = {},
-  ): Promise<AgentInvocationListTargetsResult> {
-    const res = await invokeSingleton<Readonly<Record<string, unknown>>>(
-      AGENT_INVOCATION_CONTRACT,
-      'list-targets',
-      {
-        harness: options.harness ?? null,
-        includeUnavailable: Boolean(options.includeUnavailable),
-      },
-      { ...this.#options, contractRange: AGENT_INVOCATION_RANGE },
-    );
-    if (res.ok && res.result && Array.isArray(res.result.targets)) {
-      const targets: AgentInvocationTarget[] = res.result.targets.map((raw) => {
-        const t = asRecord(raw);
-        const rawStatus = typeof t.status === 'string' ? t.status : null;
-        const status: AgentInvocationTarget['status'] =
-          rawStatus === 'ready' || rawStatus === 'unavailable' || rawStatus === 'degraded'
-            ? rawStatus
-            : typeof t.available === 'boolean'
-              ? t.available
-                ? 'ready'
-                : 'unavailable'
-              : 'unknown';
-        const available = typeof t.available === 'boolean' ? t.available : status === 'ready' || status === 'degraded';
-        return {
-          id: String(t.id ?? t.name ?? ''),
-          harness: typeof t.harness === 'string' ? t.harness : typeof t.id === 'string' ? t.id : null,
-          status,
-          available,
-          name: typeof t.name === 'string' ? t.name : null,
-          model: typeof t.model === 'string' ? t.model : null,
-          version: typeof t.version === 'string' ? t.version : null,
-          transport: typeof t.transport === 'string' ? t.transport : res.transport ?? 'spi',
-        };
-      });
-      return {
-        ok: true,
-        provider: res.provider,
-        tier: res.tier,
-        defaultTarget: typeof res.result.defaultTarget === 'string' ? res.result.defaultTarget : null,
-        targets,
-      };
-    }
-
-    // Fail-open fallback derives targets from harness-discovery@1
-    const discovered = await this.#discovery.detect();
-    const targets: AgentInvocationTarget[] = discovered.detectedIds.map((id) => {
-      const h = discovered.harnesses[id];
-      const available = h?.detected ?? true;
-      return {
-        id,
-        harness: id,
-        status: available ? 'ready' : 'unavailable',
-        available,
-        name: id,
-        model: null,
-        version: h?.binaryVersion ?? h?.version ?? null,
-        transport: discovered.transport,
-      };
-    });
-    return {
-      ok: true,
-      provider: 'builtin-discovery-fallback',
-      tier: 'fallback',
-      defaultTarget: targets[0]?.id ?? null,
-      targets,
+  async #invoke(op: 'list-targets' | 'invoke-turn' | 'fanout' | 'list-sessions', params: SpiWireRequest['params'],
+    expectedProvider?: string): Promise<SpiInvokeResult<unknown>> {
+    const invalid: SpiInvokeResult<unknown> = {
+      ok: false, provider: null, tier: 'fallback', error: { code: 'INVALID_PARAMS', message: 'Invalid invocation request' },
     };
+    if (op === 'invoke-turn' || op === 'fanout') {
+      if (typeof params.prompt !== 'string' || !params.prompt.trim() ||
+          typeof params.timeoutMs !== 'number' || !Number.isSafeInteger(params.timeoutMs) ||
+          params.timeoutMs <= 0 || params.timeoutMs > 2_147_483_647) return invalid;
+      if (op === 'invoke-turn' && (typeof params.target !== 'string' || !params.target.trim() ||
+          (params.sessionId != null && (typeof params.sessionId !== 'string' || !params.sessionId.trim())) ||
+          (params.model != null && (typeof params.model !== 'string' || !params.model.trim())))) return invalid;
+      if (op === 'fanout' && (!Array.isArray(params.targets) || !params.targets.length ||
+          params.targets.some((t: unknown) => typeof t !== 'string' || !t.trim()) ||
+          new Set(params.targets).size !== params.targets.length || (params.maxConcurrency !== undefined &&
+          (typeof params.maxConcurrency !== 'number' || !Number.isSafeInteger(params.maxConcurrency) || params.maxConcurrency < 1)))) return invalid;
+    }
+    try {
+      return await invokeSingleton<unknown>(AGENT_INVOCATION_CONTRACT, op, params, {
+        ...this.#options, contractRange: AGENT_INVOCATION_RANGE, requiredFeatures: ['list-targets', 'invoke-turn'],
+      }, expectedProvider);
+    } catch {
+      return { ok: false, provider: null, tier: 'fallback', error: { code: 'UNAVAILABLE', message: 'Provider resolution failed' } };
+    }
+  }
+
+  async listTargets(options: AgentInvocationListTargetsParams = {}): Promise<AgentInvocationListTargetsResult> {
+    const res = await this.#invoke('list-targets', {
+      harness: options.harness ?? null, includeUnavailable: options.includeUnavailable ?? false,
+    });
+    if (res.provider !== null || res.error?.code !== 'NO_PROVIDER') return decodeTargets(res, options);
+
+    // Binary discovery is only a CLI hint when zero invocation providers exist.
+    const discovered = await this.#discovery.detect();
+    const targets: AgentInvocationTarget[] = discovered.detectedIds
+      .filter(id => !options.harness || id === options.harness)
+      .map(id => ({
+        id, harness: id, status: 'unknown', available: false, name: id, model: null,
+        version: discovered.harnesses[id]?.binaryVersion ?? discovered.harnesses[id]?.version ?? null,
+        transport: discovered.transport,
+      }));
+    return { ok: true, provider: 'builtin-discovery-fallback', tier: 'fallback', defaultTarget: null, targets };
   }
 
   async invokeTurn(params: AgentInvocationTurnParams): Promise<AgentInvocationTurnResult> {
-    const res = await invokeSingleton<Readonly<Record<string, unknown>>>(
-      AGENT_INVOCATION_CONTRACT,
-      'invoke-turn',
-      {
-        target: params.target,
-        prompt: params.prompt,
-        sessionId: params.sessionId ?? null,
-        cwd: params.cwd ?? this.#options.workspaceRoot ?? null,
-        readOnly: params.readOnly ?? true,
-        timeoutMs: params.timeoutMs ?? 60_000,
-      },
-      { ...this.#options, contractRange: AGENT_INVOCATION_RANGE },
-    );
-    if (res.ok && res.result) {
-      return {
-        ok: res.result.ok !== false,
-        target: params.target,
-        provider: res.provider,
-        tier: res.tier,
-        sessionId: typeof res.result.sessionId === 'string' ? res.result.sessionId : (params.sessionId ?? null),
-        output: typeof res.result.output === 'string' ? res.result.output : typeof res.result.text === 'string' ? res.result.text : '',
-        fallback: false,
-        error: typeof res.result.error === 'string' ? res.result.error : undefined,
-      };
-    }
-    return {
-      ok: false,
-      target: params.target,
-      provider: res.provider,
-      tier: res.tier,
-      sessionId: params.sessionId ?? null,
-      output: '',
-      fallback: true,
-      error: res.error?.message ?? 'No agent-invocation@0.1 SPI provider installed; fall back to headless CLI invocation',
-    };
+    const res = await this.#invoke('invoke-turn', {
+      target: params.target, prompt: params.prompt, sessionId: params.sessionId ?? null,
+      ...(params.model != null ? { model: params.model } : {}),
+      cwd: params.cwd ?? this.#options.workspaceRoot ?? null,
+      readOnly: params.readOnly ?? true, timeoutMs: params.timeoutMs ?? 60_000,
+    }, params.expectedProvider);
+    return decodeTurn(res, params);
   }
 
   async fanout(params: AgentInvocationFanoutParams): Promise<AgentInvocationFanoutResult> {
-    const res = await invokeSingleton<Readonly<Record<string, unknown>>>(
-      AGENT_INVOCATION_CONTRACT,
-      'fanout',
-      {
-        targets: [...params.targets],
-        prompt: params.prompt,
-        cwd: params.cwd ?? this.#options.workspaceRoot ?? null,
-        readOnly: params.readOnly ?? true,
-        timeoutMs: params.timeoutMs ?? 60_000,
-      },
-      { ...this.#options, contractRange: AGENT_INVOCATION_RANGE },
-    );
-    if (res.ok && res.result && Array.isArray(res.result.results)) {
-      const results: AgentInvocationTurnResult[] = res.result.results.map((raw) => {
-        const r = asRecord(raw);
-        return {
-          ok: r.ok !== false,
-          target: String(r.target ?? ''),
-          provider: res.provider,
-          tier: res.tier,
-          sessionId: typeof r.sessionId === 'string' ? r.sessionId : null,
-          output: typeof r.output === 'string' ? r.output : typeof r.text === 'string' ? r.text : '',
-          fallback: false,
-          error: typeof r.error === 'string' ? r.error : undefined,
-        };
-      });
-      return { ok: true, provider: res.provider, tier: res.tier, results, fallback: false };
-    }
-    return {
-      ok: false,
-      provider: res.provider,
-      tier: res.tier,
-      results: [],
-      fallback: true,
-    };
+    const res = await this.#invoke('fanout', {
+      targets: [...params.targets], prompt: params.prompt, cwd: params.cwd ?? this.#options.workspaceRoot ?? null,
+      ...(params.maxConcurrency !== undefined ? { maxConcurrency: params.maxConcurrency } : {}),
+      readOnly: params.readOnly ?? true, timeoutMs: params.timeoutMs ?? 60_000,
+    });
+    return decodeFanout(res, params);
   }
 
-  async listSessions(
-    options: { readonly target?: string | null | undefined; readonly status?: 'active' | 'idle' | 'completed' | 'failed' | 'unknown' | undefined; readonly limit?: number | undefined } = {},
-  ): Promise<AgentInvocationListSessionsResult> {
-    const res = await invokeSingleton<Readonly<Record<string, unknown>>>(
-      AGENT_INVOCATION_CONTRACT,
-      'list-sessions',
-      {
-        ...(options.target ? { target: options.target } : {}),
-        ...(options.status ? { status: options.status } : {}),
-        limit: options.limit ?? 20,
-      },
-      { ...this.#options, contractRange: AGENT_INVOCATION_RANGE },
-    );
-    if (res.ok && res.result && Array.isArray(res.result.sessions)) {
-      const sessions: AgentInvocationSessionRecord[] = res.result.sessions.map((raw) => {
-        const s = asRecord(raw);
-        const sid = String(s.sessionId ?? s.id ?? '');
-        return {
-          id: sid,
-          sessionId: sid,
-          target: String(s.target ?? ''),
-          harness: typeof s.harness === 'string' ? s.harness : null,
-          status: String(s.status ?? 'unknown'),
-          updatedAt: typeof s.updatedAt === 'string' ? s.updatedAt : null,
-        };
-      });
-      return { ok: true, provider: res.provider, tier: res.tier, sessions };
-    }
-    return { ok: true, provider: null, tier: res.tier, sessions: [] };
+  async listSessions(options: AgentInvocationListSessionsParams = {}): Promise<AgentInvocationListSessionsResult> {
+    return decodeSessions(await this.#invoke('list-sessions', {
+      ...(options.target ? { target: options.target } : {}),
+      ...(options.status ? { status: options.status } : {}),
+      limit: options.limit ?? 20,
+    }), options);
   }
 }
 

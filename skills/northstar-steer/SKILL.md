@@ -16,7 +16,7 @@ All four steering paths stay synchronized via `Roadmap-Registry.md`:
 1. **Direct Chat Steering (`northstar_step_upsert`):**
    - Immediately add or update a step's `tier` (`north-star`, `critical`, `very-important`, `nice-to-have`, `maybe-later`, `moonshot`), `horizon` (`now`, `next`, `later`, `someday`), `status`, `depends_on`, or `revisit_trigger`.
    - Sets `human_pin: true` automatically so future autonomous swarms honor the decision.
-   - For a preview, leave `sync` off and inspect the returned registry. To publish, pass the reviewed registry to `northstar_sync` or use `sync: true` on the step update. Both accept the agreed `project_number`. Use `allow_partial: true` only for optional gaps the user has explicitly accepted.
+   - For a preview, leave `sync` off and inspect the returned registry. To publish an explicit human decision, use `sync: true` on the step update without a replacement registry. Supply the harvested `base_revision` and agreed `project_number`. Use `allow_partial: true` only for optional gaps the user has explicitly accepted.
 2. **GitHub Issue Labels (Asynchronous Steering):**
    - Editing `tier:*`, `horizon:*`, `status:blocked`, or `status:parked` on any linked roadmap Issue is automatically detected during `northstar_harvest` and recorded as `human_pin: true`.
 3. **GitHub Discussion Reactions (Brainstorm Triage):**
@@ -30,4 +30,4 @@ All four steering paths stay synchronized via `Roadmap-Registry.md`:
 When `northstar_harvest` or `northstar_validate` lists steps in `analysis.splits`:
 1. Present Claude's, Codex's, and Antigravity's positions concisely side by side.
 2. Ask the user for their call (Promote / Refine / Defer to `maybe-later` with trigger / Reject as Non-Goal).
-3. Record the decision with `northstar_step_upsert`. Recheck readiness before publishing with `northstar_sync`. Report the result and any outstanding human decisions.
+3. Recheck readiness and record the explicit decision with `northstar_step_upsert`. Report the result and any outstanding human decisions.
