@@ -5,14 +5,14 @@ description: Single-authority canonical storage on refs/heads/northstar-roadmap 
 status: stable
 tags: [architecture, github-wiki, trajectory, roadmap, storage]
 generated:
-  by: northstar/0.4.2
-  at: "2026-12-13T04:46:47Z"
-stale_after: "2027-06-11T04:46:47Z"
+  by: northstar/0.5.0
+  at: "2026-12-13T05:06:00Z"
+stale_after: "2027-06-11T05:06:00Z"
 ---
 
 # Universal GitHub Wiki & Storage Contract
 
-Northstar uses a **Single-Authority Storage + Reconciled Wiki Projection** model so every repository works on **day 0 with zero UI clicks** while still providing predictable `/wiki/Trajectory` and `/wiki/Roadmap` pages across your organization.
+Northstar stores the roadmap on a dedicated branch. A GitHub wiki can mirror that branch. Run the [GitHub preflight](../reference/mcp-and-cli.md#github-preflight) before setup to see which features and permissions are available.
 
 ## Canonical Authority & Wiki Projection
 
@@ -48,12 +48,13 @@ Write one objective per line in `Trajectory.md`. A title can include a colon, as
 
 When a run omits its transport, `Roadmap-Log.md` shows `not recorded`. Check the [review verdict](../reference/taxonomy.md#readiness-and-review) on each step before attributing it to a swarm.
 
-## Automating First-Page Wiki Projection
+## First wiki page
 
-Because GitHub does not expose an API to materialize `<repo>.wiki.git` before the first page is saved:
-- `northstar init` succeeds immediately on day 0 via `refs/heads/northstar-roadmap` and reports `nextAction: "create-first-page"` (or `enable-wiki` when `--enable-wiki` is needed).
-- In interactive Antigravity sessions, `northstar-init` can open `/wiki`, save a neutral `Home` stub through your signed-in browser session (stopping at any login/2FA/CAPTCHA challenge), and immediately run `northstar reconcile`.
-- For webhook-wired repos, saving `Home` fires a `gollum` event routed directly to `reconcile-wiki`.
+An enabled wiki needs a first page before Northstar can publish to it. Include wiki enablement and permission to create the first page in the same question as the other setup gaps.
+
+1. If the wiki is disabled, use `--enable-wiki` on initialization only with explicit permission and repository administration access. Choose `--wiki off` for branch-only storage.
+2. If the wiki is empty, confirm the target repository and permission to save a neutral `Home` page. Use the signed-in browser only after approval. Pause at login, two-factor authentication or a CAPTCHA. Preserve existing pages.
+3. Recheck status after setup. For an existing roadmap, preview reconciliation with `northstar_reconcile` and `dry_run: true` before publishing. A configured `gollum` webhook can also trigger reconciliation when someone saves the first page.
 
 ## Related Concepts
 

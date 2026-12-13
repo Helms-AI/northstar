@@ -5,14 +5,28 @@ description: Autonomous tri-agent (Antigravity, Claude Code, Codex) roadmap, tra
 status: stable
 tags: [overview, northstar, roadmap, okf]
 generated:
-  by: northstar/0.1.0
-  at: "2026-12-11T01:45:00Z"
-stale_after: "2027-06-09T00:00:00Z"
+  by: northstar/0.5.0
+  at: "2026-12-13T05:06:00Z"
+stale_after: "2027-06-11T05:06:00Z"
 ---
 
 # Northstar Overview
 
 **Northstar** is a multi-harness plugin for **Google Antigravity**, **Claude Code**, and **OpenAI Codex** that turns every repository's GitHub Wiki, Issues, Discussions, Milestones, and Projects v2 into a continuously evolving, Mermaid-visualized engineering roadmap driven by a human-authored **Trajectory**.
+
+## Check GitHub access first
+
+Run a read-only check before setting up a repository or publishing its roadmap.
+
+```bash
+node scripts/northstar.mts status
+```
+
+Review the [preflight findings](../reference/mcp-and-cli.md#github-preflight) together. Pick the project that should receive roadmap issues, if any. Recheck after changing access or settings. You can preview setup without writing to GitHub.
+
+```bash
+node scripts/northstar.mts init --dry-run
+```
 
 ## Three-Layer Compass
 
@@ -28,4 +42,4 @@ stale_after: "2027-06-09T00:00:00Z"
 - [Event-Driven Webhook Router](../architecture/webhook-router.md) — Web-Crypto HMAC verification, anti-loop filtering, and multi-target agent kickstarts
 - [Design Patterns & Strict TypeScript](../architecture/patterns.md) — Browser-native core, GoF, EIP, and Atomic Design architecture
 - [Step Taxonomy & Labels](../reference/taxonomy.md) — `north-star`, `critical`, `very-important`, `maybe-later`, `moonshot`, and `human_pin`
-- [MCP Tools & CLI Reference](../reference/mcp-and-cli.md) — All 10 `northstar_*` MCP tools and Node 24 CLI commands
+- [MCP Tools & CLI Reference](../reference/mcp-and-cli.md) — All 11 `northstar_*` MCP tools and Node 24 CLI commands

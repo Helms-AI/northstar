@@ -15,12 +15,13 @@ Orchestrate **Antigravity (Gemini)**, **Claude (Claude Code)**, and **Codex** to
 ## 4-Round Execution Protocol
 
 ### Round 0 — Recon & Two-Way Reconciliation (`recon` worker)
-1. Call `northstar_harvest` to collect:
+1. Call `northstar_status` before harvesting. Check repository permissions, Issues, Projects, Wiki, Discussions and linked open projects. If access fails, report project availability as unknown. Ask about all missing features and choices together using `preflight.prompt`, including permission to enable a wiki and create its first page where needed. Follow `northstar-init` and recheck after approved changes. Never change access or settings or create a project automatically.
+2. Call `northstar_harvest` and review any updated findings. Collect:
    - `Trajectory.md` (human-owned North Stars, Non-Goals, Triggers) and `Roadmap-Registry.md`.
    - `git log` commits since `last_analyzed_sha`, merged/open PRs, and Releases.
    - GitHub Issues & Discussions with automatic two-way human-pin reconciliation (`tier:*` / `horizon:*` / `status:*` label edits and `🚀`/`👎` Discussion reactions become `human_pin: true`).
    - Milestones and GitHub Projects v2 list.
-2. Call `northstar_status` (which resolves `harness-discovery@1`, `agent-messaging@1`, and `agent-invocation@0.1` via Harness SPI with clean fallbacks). When `PEER_MODE != cli-only` and `environment.messaging.connected` is true, query active peers and rooms via `agent-messaging@1` (`peers`, `rooms`) instead of hardcoding any bus CLI or MCP tool name.
+3. Use the status result for harness discovery, messaging and invocation. When `PEER_MODE != cli-only` and `environment.messaging.connected` is true, query active peers and rooms via `agent-messaging@1` (`peers`, `rooms`).
 
 ### Round 1 — Independent Parallel Generation (Zero Groupthink)
 Call `northstar_swarm_statement` to generate the tailored Round 1 prompts, then run all three perspectives in parallel with the identical Reality Dossier:
@@ -58,6 +59,6 @@ Each agent votes `ENDORSE | REFINE | DEFER_MAYBE_LATER | REJECT_NON_GOAL | ESCAL
 3. Call `northstar_render` to inspect generated Mermaid DAGs, Quadrant Matrix, North Star Scorecard, and `Roadmap-Ideas.md`.
 
 ### Round 4 — Safe Multi-Surface GitHub Sync
-1. Call `northstar_sync` (`autonomy_mode: "full-auto"` by default, passing `delta`, `drift_notes`, `trajectory_proposals`, `questions`, `project_number`, and `transport`).
-2. Confirm all newly created Issue and Discussion numbers were back-linked into `Roadmap-Registry.md` and `Roadmap.md` (clickable DAG nodes!).
+1. Recheck readiness and preview `northstar_sync` with `dry_run: true` and the intended project selector. For full sync use `project_number` as a string of digits or `"auto"` for exactly one eligible open linked project. Omit it or use `"none"` to skip enrollment. Resolve a failed selection before retrying. Use `allow_partial: true` only after explicit acceptance of the listed optional gaps. Required blockers still apply.
+2. On authorized publication, repeat the agreed settings and report only actual transport and votes. Verify issue and discussion links and confirm project membership for existing and newly created issues. Report any failed additions.
 3. Report a crisp executive briefing to the user: Wiki URLs, newly verified shipped items, newly created/updated Issues & Discussions, resurfaced `maybe-later` triggers, and any `split-needs-human` decisions.

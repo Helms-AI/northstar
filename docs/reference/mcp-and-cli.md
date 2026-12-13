@@ -5,9 +5,9 @@ description: Complete reference for Northstar MCP server tools, subscribable res
 status: stable
 tags: [reference, mcp, cli, tools]
 generated:
-  by: northstar/0.4.2
-  at: "2026-12-13T04:46:47Z"
-stale_after: "2027-06-11T04:46:47Z"
+  by: northstar/0.5.0
+  at: "2026-12-13T05:06:00Z"
+stale_after: "2027-06-11T05:06:00Z"
 ---
 
 # MCP Tools & CLI Reference
@@ -18,18 +18,51 @@ All tools run via the zero-dependency strict TypeScript MCP stdio server (`node 
 
 | Tool | CLI Equivalent | Purpose |
 | :--- | :--- | :--- |
-| `northstar_status` | `status [--wiki auto\|off]` | Read-only check of repo, `refs/heads/northstar-roadmap` canonical storage, Wiki projection status, Discussions, SPI-discovered harnesses/messaging/invocation (`harness-discovery@1`, `agent-messaging@1`, `agent-invocation@0.1`), and North Star scorecard |
-| `northstar_init` | `init [--enable-wiki] [--open-wiki] [--wiki auto\|off] [--trajectory <path>] [--dry-run] [--no-push]` | Zero-click day-0 bootstrap of `refs/heads/northstar-roadmap`, legacy Wiki import, 15 standard labels, and optional Wiki projection |
+| `northstar_status` | `status [--wiki auto\|off] [--project <number\|auto\|none>]` | Inspect repository access, GitHub features, linked projects, roadmap storage, harnesses and the North Star scorecard without writing. |
+| `northstar_init` | `init [--enable-wiki] [--open-wiki] [--wiki auto\|off] [--trajectory <path>] [--project <number\|auto\|none>] [--allow-partial] [--dry-run] [--no-push]` | Check setup before creating the roadmap branch and standard labels. Import an existing Northstar wiki or publish to an initialized wiki when enabled. |
 | `northstar_reconcile` | `reconcile [--wiki auto\|off] [--dry-run] [--no-push]` | Idempotently reconcile `refs/heads/northstar-roadmap` ↔ GitHub Wiki (imports human `/wiki/Trajectory` edits and projects managed pages preserving `Home.md`) |
-| `northstar_harvest` | `harvest [--limit <n>] [--wiki auto\|off]` | Collect full Reality Dossier including `storageRevision`, auto-imported human `Trajectory.md`, commits, PRs, Releases, Issues/human pins, Milestones, Discussions, and Projects v2 |
+| `northstar_harvest` | `harvest [--limit <n>] [--wiki auto\|off]` | Collect preflight findings, roadmap history, commits, pull requests, releases, issues, milestones, discussions and linked projects. |
 | `northstar_validate` | `validate --file <path>` | Execute Chain of Responsibility validation (schema, refs, acyclic DAG, critical path, `dlp-sanitizer@0.1` SPI / built-in hygiene) |
 | `northstar_render` | `render --file <path>` | Deterministically compile `Roadmap.md` (Mermaid DAG + Quadrant + Scorecard), `Roadmap-Ideas.md`, `Roadmap-Log.md`, and `_Sidebar.md` |
 | `northstar_merge` | *(MCP)* | EIP `ProposalAggregator` merging tri-agent Round 1/Round 2 proposals & votes while protecting `human_pin` |
-| `northstar_step_upsert` | *(MCP)* | Pin, create, or update a single roadmap step (loading from canonical branch storage) and optionally sync immediately |
-| `northstar_sync` | `sync --file <path> [--base-revision <sha>] [--wiki auto\|off] [--mode ...] [--dry-run] [--no-push]` | Optimistically concurrent canonical commit + Wiki projection + Labels, Milestones, idempotent Issues, Discussions, and Projects v2 (`full-auto` default) |
+| `northstar_step_upsert` | *(MCP)* | Pin, create or update a step. With `sync: true`, the same preflight checks, `project_number` and `allow_partial` settings apply as on sync. |
+| `northstar_sync` | `sync --file <path> [--base-revision <sha>] [--wiki auto\|off] [--mode full-auto\|wiki-auto\|review] [--project <number\|auto\|none>] [--allow-partial] [--dry-run] [--no-push]` | Check readiness and sync the registry to GitHub. Only full sync with a selected project adds eligible issues to that project. |
 | `northstar_swarm_statement` | `swarm-statement` | Emit customized Antigravity `/swarm` statement and Claude/Codex/Antigravity Round 1–2 prompts |
 | `northstar_webhook_route` | `webhook-route --event <e> --file <p>` | Route incoming GitHub Webhooks through the EIP Content-Based Router |
 | *(SPI Provider)* | `spi-provider` / `spi-register` | Serve `context-provider@1` (`collect`, `spi.ping`) over NDJSON stdio and register provider descriptor in `$HARNESS_SPI_HOME` |
+
+## GitHub preflight
+
+Start with `northstar_status`. Status, initialization, harvest and sync report a `preflight` result covering Issues, Projects, Wiki, Discussions, repository permissions, access to the Projects API and linked open Projects v2.
+
+1. Inspect `preflight.findings`. Distinguish disabled features, missing permissions and unavailable checks. A denied Projects query leaves the project list unknown.
+2. If setup is incomplete, use `preflight.prompt` to ask one question covering **all** gaps. Include the target repository, the effect of each gap and any project choice. Check `storage.wikiState` for an empty wiki and include permission to create its first page if needed. The check never changes settings, grants access or creates a project.
+3. Recheck after approved changes. Read `preflight.ready` for full readiness and `preflight.canProceed` to see whether setup allows live changes. A successful read or preview does not establish write access.
+
+Live initialization and sync stop before writing when gaps remain unresolved. Use `--dry-run` or MCP `dry_run: true` to inspect a plan. Use `--allow-partial` or MCP `allow_partial: true` only after the user explicitly accepts the listed optional omissions. Required access still applies. A live full sync needs Issues. An unresolved explicit project blocks even a preview.
+
+Harvest reads the roadmap without importing human Wiki edits. If preflight reports a pending trajectory edit, review it, run `northstar reconcile` and harvest again before planning against the updated revision. If GitHub denies an explicit Wiki enablement request, initialization stops before creating the roadmap or labels.
+
+### Choose a GitHub project
+
+Status and initialization can check a project choice. Pass the choice again on sync. Harvest reports project availability without selecting a destination. An eligible project must be linked to the repository, open and writable. Private repositories exclude public projects. Check `preflight.projects.access` before interpreting `preflight.projects.linked`. A null list means the check could not establish what is linked.
+
+| CLI option | MCP field | Effect on full sync |
+| --- | --- | --- |
+| `--project 7` | `project_number: "7"` | Select the eligible linked project numbered 7. MCP accepts the number as a string. |
+| `--project auto` | `project_number: "auto"` | Select a project only when exactly one eligible linked open project is available. Otherwise resolve the choice before retrying. |
+| `--project none` | `project_number: "none"` | Explicitly skip project enrollment. |
+| Omitted | Omitted | Leave project enrollment off. Status can still report setup gaps. |
+
+Preview automatic selection with a local registry. The preview leaves GitHub unchanged. Check `preflight.selectedProject` to confirm the destination.
+
+```bash
+node scripts/northstar.mts sync --file Roadmap-Registry.md --project auto --dry-run
+```
+
+On a live full sync, Northstar can add both existing and newly created roadmap issues. Check each project result and the overall `ok` field. If GitHub adds an item but the registry update fails, verify the existing item before retrying.
+
+For branch-only storage choose `--wiki off` or MCP `wiki: "off"`. Status still reports repository features when you skip a destination. See [first wiki page](../architecture/wiki-contract.md#first-wiki-page) for the separate enablement and first-page decisions.
 
 ## Repository lookup failures
 

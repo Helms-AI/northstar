@@ -76,13 +76,13 @@ Usage:
   northstar extension
   northstar spi-provider
   northstar spi-register
-  northstar status [--repo <owner/name>] [--repo-path <dir>] [--wiki auto|off]
-  northstar init [--repo <owner/name>] [--repo-path <dir>] [--vision <text>] [--trajectory <Trajectory.md>] [--wiki auto|off] [--enable-wiki] [--open-wiki] [--dry-run] [--no-push]
+  northstar status [--repo <owner/name>] [--repo-path <dir>] [--wiki auto|off] [--project auto|none|<num>]
+  northstar init [--repo <owner/name>] [--repo-path <dir>] [--vision <text>] [--trajectory <Trajectory.md>] [--wiki auto|off] [--project auto|none|<num>] [--allow-partial] [--enable-wiki] [--open-wiki] [--dry-run] [--no-push]
   northstar reconcile [--repo <owner/name>] [--repo-path <dir>] [--wiki auto|off] [--dry-run] [--no-push]
   northstar harvest [--repo <owner/name>] [--repo-path <dir>] [--limit <n>] [--wiki auto|off]
   northstar validate --file <Roadmap-Registry.md|registry.json>
   northstar render --file <Roadmap-Registry.md|registry.json> [--out-dir <dir>]
-  northstar sync --file <Roadmap-Registry.md|registry.json> [--trajectory <Trajectory.md>] [--base-revision <sha>] [--wiki auto|off] [--mode full-auto|wiki-auto|review] [--project <num>] [--dry-run] [--no-push]
+  northstar sync --file <Roadmap-Registry.md|registry.json> [--trajectory <Trajectory.md>] [--base-revision <sha>] [--wiki auto|off] [--mode full-auto|wiki-auto|review] [--project auto|none|<num>] [--allow-partial] [--dry-run] [--no-push]
   northstar swarm-statement [--repo <owner/name>] [--mode full-auto|wiki-auto|review] [--peer-mode hybrid|bus-only|cli-only] [--focus <text>] [--project <num>] [--json]
   northstar webhook-route --event <github-event> --file <payload.json> [--delivery-id <uuid>]
   northstar template <trajectory|sidebar|labels> [--repo <owner/name>]
@@ -121,6 +121,12 @@ async function main(): Promise<void> {
   }
 
   const runtime = new NorthstarRuntimeFacade();
+  if (flags.project === true || (flags['allow-partial'] !== undefined && flags['allow-partial'] !== true)) {
+    console.error('Use --project auto|none|<number>. Supply --allow-partial without a value only after reviewing missing features.');
+    process.exitCode = 1;
+    return;
+  }
+  const projectNumber = typeof flags.project === 'string' ? flags.project : null;
 
   const parseWikiMode = (): WikiProjectionMode | null => {
     if (flags.wiki === undefined) return 'auto';
@@ -136,6 +142,7 @@ async function main(): Promise<void> {
     const repoPath = typeof flags['repo-path'] === 'string' ? path.resolve(flags['repo-path']) : process.cwd();
     const result = await runtime.statusAsync({
       repoPath,
+      projectNumber,
       repo: typeof flags.repo === 'string' ? flags.repo : null,
       wikiMode,
     });
@@ -155,6 +162,8 @@ async function main(): Promise<void> {
     const trajectory =
       typeof flags.trajectory === 'string' ? fs.readFileSync(path.resolve(flags.trajectory), 'utf8') : undefined;
     const result = runtime.initRepository({
+      projectNumber,
+      allowPartial: flags['allow-partial'] === true,
       repoPath: typeof flags['repo-path'] === 'string' ? path.resolve(flags['repo-path']) : process.cwd(),
       repo: typeof flags.repo === 'string' ? flags.repo : null,
       vision: typeof flags.vision === 'string' ? flags.vision : '',
@@ -255,7 +264,8 @@ async function main(): Promise<void> {
       baseRevision: typeof flags['base-revision'] === 'string' ? flags['base-revision'] : null,
       wikiMode,
       autonomyMode: (typeof flags.mode === 'string' ? flags.mode : DEFAULT_AUTONOMY_MODE) as AutonomyMode,
-      projectNumber: typeof flags.project === 'string' ? flags.project : null,
+      projectNumber,
+      allowPartial: flags['allow-partial'] === true,
       dryRun: Boolean(flags['dry-run']),
       push: !flags['no-push'],
     });

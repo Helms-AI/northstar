@@ -1,0 +1,185 @@
+// Read-only GitHub adapter. Discovery must never grant access or turn a failed read into an empty project list.
+import type { WikiProbeState } from '../core/types.mts';
+export interface RepositoryFeatures {
+  readonly repo: string;
+  readonly owner: string;
+  readonly name: string;
+  readonly defaultBranch: string | null;
+  readonly viewerPermission: string;
+  readonly isArchived: boolean;
+  readonly isPrivate: boolean;
+  readonly hasIssuesEnabled: boolean;
+  readonly hasProjectsEnabled: boolean;
+  readonly hasWikiEnabled: boolean;
+  readonly hasDiscussionsEnabled: boolean;
+}
+
+export interface LinkedProject {
+  readonly number: number;
+  readonly title: string;
+  readonly url: string;
+  readonly closed: boolean;
+  readonly public: boolean;
+  readonly viewerCanUpdate: boolean;
+}
+
+export interface ProbeResult {
+  readonly ok: boolean;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+export type GitHubProbe = (args: readonly string[]) => ProbeResult;
+
+export type ProjectAccess = 'available' | 'read-only' | 'scope-required' | 'unavailable' | 'disabled';
+export interface ProjectDiscovery {
+  readonly api: 'ProjectsV2';
+  readonly access: ProjectAccess;
+  readonly linked: readonly LinkedProject[] | null;
+}
+interface ProjectPage {
+  readonly nodes: readonly LinkedProject[];
+  readonly next: string | null;
+}
+export interface CheckOptions {
+  readonly wikiState?: WikiProbeState | undefined;
+  readonly pendingImport?: boolean | undefined;
+  readonly conflicts?: boolean | undefined;
+  readonly projectNumber?: string | null | undefined;
+  readonly wikiMode?: 'auto' | 'off' | undefined;
+  readonly enableWiki?: boolean | undefined;
+  readonly useDiscussions?: boolean | undefined;
+  readonly allowPartial?: boolean | undefined;
+  readonly requireIssues?: boolean | undefined;
+}
+export interface SetupFinding {
+  readonly feature: 'repository' | 'issues' | 'wiki' | 'discussions' | 'projects' | 'access' | 'link';
+  readonly action: string;
+  readonly required: boolean;
+}
+export interface RepositoryPreflight {
+  readonly ready: boolean;
+  readonly canProceed: boolean;
+  readonly findings: readonly SetupFinding[];
+  readonly prompt: string | null;
+  readonly projects: ProjectDiscovery;
+  readonly selectedProject: number | null;
+}
+
+const QUERY = `query NorthstarProjects($owner: String!, $name: String!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    projectsV2(first: 100, after: $cursor) {
+      nodes { number title url closed public viewerCanUpdate }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}`;
+
+function isProject(input: unknown): input is LinkedProject {
+  return typeof input === 'object' && input !== null &&
+    'number' in input && typeof input.number === 'number' && Number.isSafeInteger(input.number) && input.number > 0 &&
+    'title' in input && typeof input.title === 'string' &&
+    'url' in input && typeof input.url === 'string' &&
+    'closed' in input && typeof input.closed === 'boolean' &&
+    'public' in input && typeof input.public === 'boolean' &&
+    'viewerCanUpdate' in input && typeof input.viewerCanUpdate === 'boolean';
+}
+
+function parsePage(raw: string): ProjectPage | null {
+  let root: unknown;
+  try { root = JSON.parse(raw); } catch { return null; }
+  if (!root || typeof root !== 'object' || 'errors' in root || !('data' in root)) return null;
+  const data = root.data;
+  if (!data || typeof data !== 'object' || !('repository' in data)) return null;
+  const repository = data.repository;
+  if (!repository || typeof repository !== 'object' || !('projectsV2' in repository)) return null;
+  const connection = repository.projectsV2;
+  if (!connection || typeof connection !== 'object' || !('nodes' in connection) || !('pageInfo' in connection)) return null;
+  const { nodes, pageInfo } = connection;
+  if (!Array.isArray(nodes) || !nodes.every(isProject)) return null;
+  if (!pageInfo || typeof pageInfo !== 'object' || !('hasNextPage' in pageInfo)) return null;
+  if (pageInfo.hasNextPage === false) return { nodes, next: null };
+  if (pageInfo.hasNextPage !== true || !('endCursor' in pageInfo) || typeof pageInfo.endCursor !== 'string' || !pageInfo.endCursor) return null;
+  return { nodes, next: pageInfo.endCursor };
+}
+
+function discoverProjects(repo: RepositoryFeatures, probe: GitHubProbe): ProjectDiscovery {
+  const api = 'ProjectsV2';
+  if (!repo.hasProjectsEnabled) return { api, access: 'disabled', linked: null };
+  const linked: LinkedProject[] = [];
+  const seen = new Set<string>();
+  let cursor: string | null = null;
+  do {
+    const args = ['api', 'graphql', '-f', 'query=' + QUERY, '-f', 'owner=' + repo.owner, '-f', 'name=' + repo.name];
+    if (cursor) args.push('-f', 'cursor=' + cursor);
+    const response = probe(args);
+    const page = response.ok ? parsePage(response.stdout) : null;
+    if (!page) {
+      const denied = /INSUFFICIENT_SCOPES|read:project|requires.+project.+scope/i.test(response.stdout + response.stderr);
+      return { api, access: denied ? 'scope-required' : 'unavailable', linked: null };
+    }
+    linked.push(...page.nodes);
+    cursor = page.next;
+    if (cursor && seen.has(cursor)) return { api, access: 'unavailable', linked: null };
+    if (cursor) seen.add(cursor);
+  } while (cursor);
+  // OAuth exposes scopes. GitHub App and fine-grained tokens may omit this header.
+  const headers = probe(['api', '--include', 'rate_limit']);
+  if (!headers.ok) return { api, access: 'unavailable', linked };
+  const scopes = /^x-oauth-scopes:[ \t]*([^\r\n]*)/im.exec(headers.stdout)?.[1];
+  const readOnly = scopes !== undefined && !scopes.split(',').some((scope) => scope.trim() === 'project');
+  return { api, access: readOnly ? 'read-only' : 'available', linked };
+}
+
+/** Report all setup actions in one request. Only an explicit decision can permit a limited live run. */
+export function checkRepository(repo: RepositoryFeatures, options: CheckOptions, probe: GitHubProbe): RepositoryPreflight {
+  const findings: SetupFinding[] = [];
+  const add = (feature: SetupFinding['feature'], action: string, required = false): void => {
+    findings.push({ feature, action, required });
+  };
+  if (repo.isArchived) add('repository', 'Resolve the archived repository status with its owner', true);
+  if (!repo.defaultBranch) add('repository', 'Create the initial commit on the default branch', true);
+  if (!['ADMIN', 'MAINTAIN', 'WRITE'].includes(repo.viewerPermission)) add('repository', 'Confirm repository write access', true);
+  if (!repo.hasIssuesEnabled) add('issues', 'Enable Issues for tasks, labels and milestones', options.requireIssues === true);
+  if (!repo.hasWikiEnabled && options.wikiMode !== 'off' && !options.enableWiki) add('wiki', 'Enable Wiki and initialize its first page if supported');
+  if (repo.hasWikiEnabled && options.wikiMode !== 'off') {
+    if (options.wikiState === 'uninitialized') add('wiki', 'Create the first Wiki page with the repository owner’s approval');
+    if (options.wikiState === 'error') add('wiki', 'Check Wiki access or explicitly choose branch-only planning', true);
+    if (options.pendingImport) add('wiki', 'Reconcile the pending Wiki trajectory edit and harvest the new revision before planning', true);
+    if (options.conflicts) add('wiki', 'Resolve conflicting trajectory changes before planning', true);
+  }
+  if (!repo.hasDiscussionsEnabled && options.useDiscussions !== false) add('discussions', 'Enable Discussions for deferred ideas and review questions');
+
+  const projects = discoverProjects(repo, probe);
+  const selector = options.projectNumber;
+  const requested = selector != null && selector !== 'none';
+  let selectedProject: number | null = null;
+  if (selector !== 'none') {
+    if (projects.access === 'disabled') add('projects', 'Enable Projects and link a GitHub project', requested);
+    if (projects.access === 'unavailable') add('access', 'Resolve the GitHub Projects lookup failure and recheck repository links', requested);
+    if (projects.access === 'scope-required' || projects.access === 'read-only') {
+      add('access', 'Authorize GitHub Projects access for the CLI (project for sync) and recheck linked projects', requested);
+    }
+    if (requested && selector !== 'auto' && (!/^[1-9][0-9]*$/.test(selector) || !Number.isSafeInteger(Number(selector)))) {
+      add('link', 'Choose auto, none or a positive project number', true);
+    } else if (projects.linked !== null) {
+      const open = projects.linked.filter((p) => !p.closed);
+      const eligible = open.filter((p) => {
+        const projectPath = /^https:\/\/[^/]+\/(?:users|orgs)\/([^/]+)\/projects\/(\d+)\/?$/i.exec(p.url);
+        return p.viewerCanUpdate && !(repo.isPrivate && p.public) &&
+          projectPath?.[1]?.toLowerCase() === repo.owner.toLowerCase() && projectPath?.[2] === String(p.number);
+      });
+      const target = selector === 'auto' ? (eligible.length === 1 ? eligible[0] : undefined)
+        : eligible.find((p) => p.number === Number(selector));
+      if (open.length === 0) add('link', 'Link or create an open project with appropriate visibility', requested);
+      else if (!eligible.length) add('link', 'Link a writable project with compatible visibility', requested);
+      else if (selector === 'auto' && eligible.length > 1) add('link', 'Choose one linked project by number', true);
+      else if (requested && !target) add('link', 'Select an open, writable linked project with compatible visibility', true);
+      else if (target && projects.access === 'available') selectedProject = target.number;
+    }
+  }
+  const ready = findings.length === 0;
+  const canProceed = ready || (options.allowPartial === true && !findings.some((item) => item.required));
+  const prompt = ready ? null : 'May I complete the following GitHub setup for ' + repo.repo + '?\n' +
+    findings.map((item) => '- ' + item.action).join('\n');
+  return { ready, canProceed, findings, prompt, projects, selectedProject };
+}

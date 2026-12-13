@@ -65,6 +65,7 @@ export interface EnableWikiResult {
 }
 
 export interface CanonicalLoadResult {
+  readonly pendingImport?: boolean;
   readonly ok: boolean;
   readonly initialized: boolean;
   readonly revision: string | null;
@@ -88,7 +89,7 @@ function scanFailureMessage(scan: PayloadScanResult, findingMessage: string): st
 
 function defaultEnableWikiViaGh(repo: string): EnableWikiResult {
   try {
-    execFileSync('gh', ['api', '-X', 'PATCH', `repos/${repo}`, '-f', 'has_wiki=true', '--jq', '.has_wiki'], {
+    execFileSync('gh', ['api', '-X', 'PATCH', `repos/${repo}`, '-F', 'has_wiki=true', '--jq', '.has_wiki'], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 15000,
@@ -346,6 +347,7 @@ export class RoadmapStorageService {
     let projectionState: ProjectionState = wikiMode === 'off' ? 'skipped' : wikiProbe.state === 'ready' ? 'degraded' : 'unavailable';
     let drift: ReconcileDriftEntry[] = [];
     let conflicts: ReconcileConflictEntry[] = [];
+    let pendingImport = false;
 
     if (wikiMode !== 'off' && wikiProbe.state === 'ready' && wikiProbe.defaultRef) {
       const wikiSnap = wikiStore.readSnapshot(wikiProbe.defaultRef, { onlyManagedPaths: true });
@@ -363,6 +365,7 @@ export class RoadmapStorageService {
           });
           drift = plan.drift;
           conflicts = plan.conflicts;
+          pendingImport = plan.importTrajectory !== null;
           projectionState = plan.converged ? 'current' : plan.projectionState;
         }
       }
@@ -390,6 +393,7 @@ export class RoadmapStorageService {
       ok: true,
       initialized: branchSnap.exists,
       revision: branchSnap.revision,
+      pendingImport,
       pages,
       registry,
       trajectory,
@@ -474,9 +478,20 @@ export class RoadmapStorageService {
         enableWikiResult = { ok: true, enabled: false };
       } else {
         enableWikiResult = this.ensureWikiEnabled(repoTarget);
-        if (enableWikiResult.ok && enableWikiResult.enabled) {
-          effectiveRepoTarget = { ...repoTarget, hasWikiEnabled: true };
+        if (!enableWikiResult.ok || !enableWikiResult.enabled) {
+          const error = enableWikiResult.error ?? 'GitHub did not confirm Wiki enablement. Check repository access and plan eligibility.';
+          return {
+            ok: false,
+            storage: this.buildStatusSummary({
+              repoTarget, canonicalRef: ref, canonicalSha: null, initialized: false,
+              wikiState: 'disabled', projectionState: 'unavailable', message: error,
+            }),
+            enableWikiResult,
+            files: [],
+            error,
+          };
         }
+        effectiveRepoTarget = { ...repoTarget, hasWikiEnabled: true };
       }
     }
 

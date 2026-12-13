@@ -254,6 +254,32 @@ test('pure core planReconcile, resolvePageUrl, and checkBaseRevision cover full 
   if (!stale.ok) assert.equal(stale.conflict, 'stale-base');
 });
 
+test('failed Wiki enablement stops before creating the roadmap and dry runs never change settings', () => {
+  let attempts = 0;
+  const fx = createFixture({
+    initMainBranch: true,
+    hasWikiEnabled: false,
+    enableWikiFn: () => {
+      attempts += 1;
+      return { ok: false, enabled: false, error: 'Wiki unavailable on the current plan' };
+    },
+  });
+  try {
+    for (const dryRun of [true, false]) {
+      const result = fx.service.bootstrap(fx.repoTarget, {
+        enableWiki: true, dryRun,
+        renderInitialBundle: () => fx.core.renderWikiBundle(createEmptyRegistry(fx.repoTarget.repo)),
+      });
+      assert.equal(attempts, dryRun ? 0 : 1);
+      assert.equal(result.ok, dryRun);
+      if (!dryRun) assert.match(result.error ?? '', /current plan/);
+      assert.equal(git(['for-each-ref', '--format=%(refname)'], fx.mainRemote), 'refs/heads/main');
+    }
+  } finally {
+    fx.cleanup();
+  }
+});
+
 test('day-0 orphan branch bootstrap works with zero UI clicks, leaves main untouched, and refuses empty/colliding repos', () => {
   // 1. Fresh repo with uninitialized Wiki -> creates northstar-roadmap, leaves main unchanged
   const fx = createFixture({ initMainBranch: true, initWikiRemote: false, hasWikiEnabled: true });

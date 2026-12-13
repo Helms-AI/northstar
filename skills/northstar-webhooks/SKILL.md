@@ -7,6 +7,8 @@ description: Configure and operate the Northstar Event-Driven Webhook Processor 
 
 Turn Northstar from scheduled/on-demand runs into a **reactive, event-driven architecture** using `lib/core/webhook-router.mts` — a browser-native / Cloudflare-Worker-native strict TypeScript processor built on **Enterprise Integration Patterns** (`enterpriseintegrationpatterns.com`).
 
+Before a dispatched workflow writes to GitHub, run `northstar_status` using that workflow's identity. A webhook does not grant permission to change settings, create a project or accept missing access. If setup is incomplete, hold writes, ask about all gaps together and recheck after the user responds. Treat unavailable project data as unknown.
+
 ## Processing Pipeline (Chain of Responsibility)
 
 1. **Web Crypto HMAC-SHA256 Gate:** Verifies `X-Hub-Signature-256` with `crypto.subtle` in constant time; fails closed (`401`) and records invalid attempts in `DeadLetterChannel`.

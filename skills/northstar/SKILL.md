@@ -7,6 +7,12 @@ description: Autonomous tri-agent (Antigravity, Claude Code, Codex) roadmap and 
 
 Northstar turns every repository's GitHub Wiki, Issues, Discussions, Milestones, and Projects v2 into a continuously evolving, Mermaid-visualized engineering compass driven by three distinct agent perspectives: **Antigravity (Gemini)**, **Claude (Claude Code)**, and **Codex**.
 
+## Check GitHub before starting
+
+Run `northstar_status` first. Verify the repository and read `preflight.findings` for Issues, Projects, Wiki, Discussions, permissions and linked open projects. Treat denied Projects access as unknown. Use `preflight.prompt` to ask **one question about all gaps**, including any project choice, wiki enablement and approval to create a first page. Explain the impact of each choice. Never change settings, authorize access or create a project automatically.
+
+Recheck status after approved changes. Proceed with live setup or sync only when the checks allow it. For optional gaps, use `allow_partial: true` only after the user accepts the specific limits. This cannot bypass required access or an unresolved project selection. A read-only check or dry run can help the user decide. Follow `northstar-init` for setup.
+
 ## Three-Layer Ownership Architecture
 
 1. **Trajectory (`/wiki/Trajectory`) — Human-Owned North Star:** Defines Ultimate Vision, Prime Objectives (`NS-1..NS-N`), Non-Goals, Target Horizons, and Decision Triggers. Swarms read this as their supreme compass and **never silently overwrite it**.
@@ -14,7 +20,7 @@ Northstar turns every repository's GitHub Wiki, Issues, Discussions, Milestones,
 3. **GitHub Native Execution & Steering — Two-Way Sync:**
    - **GitHub Issues + Labels + Milestones:** Track promoted steps (`north-star`, `critical`, `very-important`) matched idempotently via `<!-- roadmap-id: rm-NNN -->`. Manual human label edits become `human_pin: true`.
    - **GitHub Discussions:** Host speculative `maybe-later` / `moonshot` brainstorms and tri-agent debate splits; human emoji reactions (`🚀` promote, `🤔` keep deferred, `👎` reject) steer future runs automatically.
-   - **GitHub Projects v2:** Syncs tracked roadmap Issues into native GitHub Board, Table, and Roadmap timeline views.
+   - **GitHub Projects v2:** Full sync can add existing and newly created issues to a selected linked project. Pass `project_number` as a string of digits or `"auto"` for exactly one eligible project. Omit it or use `"none"` to skip enrollment.
 
 ## Standard Wiki Layout (Identical Across Every Repository)
 
@@ -32,7 +38,7 @@ Northstar turns every repository's GitHub Wiki, Issues, Discussions, Milestones,
 - **Importance Tiers (`tier:*`):** `north-star` · `critical` · `very-important` · `nice-to-have` · `maybe-later` · `moonshot`
 - **Lifecycle Status:** `idea` · `proposed` · `ready` · `in-progress` · `blocked` · `shipped` · `parked` · `superseded`
 - **Horizons (`horizon:*`):** `now` · `next` · `later` · `someday`
-- **Default Autonomy Mode:** `full-auto` (auto-pushes `.wiki.git`, syncs standard labels, Milestones, idempotent Issues, Discussions, and Projects v2; `wiki-auto` and `review` modes are also supported).
+- **Default Autonomy Mode:** `full-auto` publishes to the enabled destinations after preflight. Use `wiki-auto` for wiki updates or `review` to inspect a plan.
 
 ## Workflow Routing
 
@@ -44,10 +50,11 @@ Northstar turns every repository's GitHub Wiki, Issues, Discussions, Milestones,
 
 ## MCP Tools & CLI Reference
 
-All tools are available via the `northstar` MCP server or `node scripts/northstar.mts <cmd>`:
+Use the `northstar` MCP server or `node scripts/northstar.mts <cmd>` where a CLI equivalent is listed.
 
 - `northstar_status` / `status` — Inspect repo, Wiki/Discussions readiness, discovered harnesses (`harness-discovery@1`), messaging transport (`agent-messaging@1`), invocation targets (`agent-invocation@0.1`), and current North Star scorecard.
-- `northstar_init` / `init` — Bootstrap labels and canonical GitHub Wiki pages.
+- `northstar_init` / `init` — Set up the roadmap branch, standard labels and optional wiki.
+- `northstar_reconcile` / `reconcile` — Reconcile the roadmap branch with the wiki while preserving human edits.
 - `northstar_harvest` / `harvest` — Build the full Reality Dossier (Wiki + git commits + PRs + Releases + Issues/human pins + Milestones + Discussions + Projects v2).
 - `northstar_validate` / `validate` — Verify schema, unique `rm-NNN` IDs, acyclic DAG, critical path, and `dlp-sanitizer@0.1` / built-in public secret/path hygiene.
 - `northstar_render` / `render` — Deterministically render all wiki pages and Mermaid diagrams from a registry.

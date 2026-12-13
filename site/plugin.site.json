@@ -1,7 +1,7 @@
 {
   "name": "northstar",
   "displayName": "Northstar",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "headline": "Autonomous tri-agent roadmaps, trajectories & webhook routing",
   "summary": "Continuously evolve every repository's roadmap using Antigravity, Claude Code, and Codex — backed by standard GitHub Wikis, Mermaid dependency DAGs, Issues, Discussions, Milestones, Projects v2, and an event-driven EIP webhook router.",
   "marketplace": "ryanhelms/marketplace",
@@ -41,7 +41,7 @@
     {
       "kind": "skill",
       "name": "northstar-init",
-      "summary": "Zero-click day-0 canonical branch bootstrap (refs/heads/northstar-roadmap), 15 standard labels, and automatic GitHub Wiki reconciliation."
+      "summary": "Check GitHub features, permissions and linked projects together before setting up the roadmap branch, labels and optional wiki."
     },
     {
       "kind": "skill",
@@ -76,9 +76,16 @@
   ],
   "quickstart": [
     {
-      "title": "Bootstrap a repo's canonical GitHub Wiki & standardized labels",
-      "harnessPrompt": "Use Northstar to initialize this repository’s GitHub wiki and standard labels.",
-      "command": "node scripts/northstar.mts init"
+      "title": "Check GitHub readiness before setup",
+      "harnessPrompt": "Check this repository’s GitHub features, permissions and linked projects. Ask me about all setup gaps together before changing anything.",
+      "command": "node scripts/northstar.mts status",
+      "mcp": "{\"name\":\"northstar_status\",\"arguments\":{}}"
+    },
+    {
+      "title": "Preview the roadmap branch and labels",
+      "harnessPrompt": "Preview Northstar setup for this repository. Show all missing features and permissions together without making changes.",
+      "command": "node scripts/northstar.mts init --dry-run",
+      "mcp": "{\"name\":\"northstar_init\",\"arguments\":{\"dry_run\":true}}"
     },
     {
       "title": "Emit a ready-to-run Antigravity /swarm statement (full-auto hybrid mode)",
@@ -111,6 +118,11 @@
     }
   ],
   "releases": [
+    {
+      "version": "0.5.0",
+      "date": "2026-12-13",
+      "summary": "Review GitHub setup gaps in one prompt before Northstar writes. Choose a linked project to receive existing and newly created roadmap issues, or skip project enrollment."
+    },
     {
       "version": "0.4.2",
       "date": "2026-12-12",

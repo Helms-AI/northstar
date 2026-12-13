@@ -2,7 +2,40 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { RoadmapCoreFacade } from '../lib/core/facade.mts';
 import { extractRoadmapIdFromBody, labelsForStep } from '../lib/core/eip-orchestration.mts';
-import type { RoadmapRegistry } from '../lib/core/types.mts';
+import { createEmptyRegistry, normalizeStep, type RoadmapRegistry } from '../lib/core/types.mts';
+
+test('full-auto plans project adds after eligible issue upserts, including the first sync', () => {
+  const facade = new RoadmapCoreFacade();
+  const registry: RoadmapRegistry = {
+    ...createEmptyRegistry('example/demo'),
+    steps: [
+      normalizeStep({ id: 'rm-001', title: 'Promoted', tier: 'critical' }),
+      normalizeStep({ id: 'rm-002', title: 'Existing', tier: 'maybe-later' }),
+      normalizeStep({ id: 'rm-003', title: 'Deferred', tier: 'maybe-later' }),
+      normalizeStep({ id: 'rm-004', title: 'Replaced', tier: 'critical', status: 'superseded' }),
+      normalizeStep({ id: 'rm-005', title: 'Ready', tier: 'nice-to-have', status: 'ready' }),
+    ],
+  };
+  const options = { registry, projectNumber: '7', existingIssueByStep: new Map([['rm-002', 42]]) };
+  const commands = facade.planSyncCommands({ ...options, autonomyMode: 'full-auto' });
+  const projects = commands.filter((cmd) => cmd.kind === 'SyncProjectItem');
+  assert.deepEqual(projects, [
+    { kind: 'SyncProjectItem', stepId: 'rm-001', projectNumber: '7', issueNumber: null },
+    { kind: 'SyncProjectItem', stepId: 'rm-002', projectNumber: '7', issueNumber: 42 },
+    { kind: 'SyncProjectItem', stepId: 'rm-005', projectNumber: '7', issueNumber: null },
+  ]);
+  for (const project of projects) {
+    const preceding = commands.slice(0, commands.indexOf(project));
+    assert.ok(preceding.some((cmd) => cmd.kind === 'UpsertIssue' && cmd.stepId === project.stepId
+      && cmd.issueNumber === project.issueNumber && !cmd.requiresApproval));
+  }
+  for (const autonomyMode of ['wiki-auto', 'review'] as const) {
+    assert.ok(!facade.planSyncCommands({ ...options, autonomyMode }).some((cmd) => cmd.kind === 'SyncProjectItem'));
+  }
+  for (const projectNumber of ['auto', 'none', null]) {
+    assert.ok(!facade.planSyncCommands({ ...options, projectNumber }).some((cmd) => cmd.kind === 'SyncProjectItem'));
+  }
+});
 
 test('manual planning preserves review provenance without inventing votes or peer transport', () => {
   const facade = new RoadmapCoreFacade();

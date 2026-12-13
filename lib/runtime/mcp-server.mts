@@ -124,7 +124,8 @@ function loadRegistryInput(args: Record<string, unknown>, runtime: NorthstarRunt
     repoPath,
     repo: typeof args.repo === 'string' ? args.repo : null,
     wikiMode: (args.wiki as WikiProjectionMode | undefined) ?? 'auto',
-    dryRun: Boolean(args.dry_run),
+    // Input resolution must not import Wiki edits before a requested sync passes preflight.
+    dryRun: true,
   });
   return loaded.registry;
 }
@@ -171,12 +172,18 @@ function buildToolDefinitions(runtime: NorthstarRuntimeFacade, defaultCwd: strin
     type: 'string',
     description: 'Explicit GitHub repo slug "owner/name" (optional; auto-detected via gh CLI).',
   };
+  const projectProp: JsonSchemaProperty = {
+    type: 'string', description: 'Use a linked GitHub Projects v2 number, auto for a single eligible project, or none to opt out.',
+  };
+  const partialProp: JsonSchemaProperty = {
+    type: 'boolean', description: 'Only after the user accepts limited operation in response to preflight.prompt. Never grants permissions.',
+  };
 
   return [
     {
       name: 'northstar_status',
       description:
-        'Inspect Northstar readiness for a repository: detected GitHub repo, canonical refs/heads/northstar-roadmap storage, Wiki projection status, Discussions availability, harnesses/messaging/invocation via Harness SPI (with CLI fallback), and current North Star scorecard.',
+        'Read repository features, permissions, linked Projects v2, roadmap, Wiki, harnesses and scorecard. Present preflight.prompt for all missing setup before starting work.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -184,10 +191,12 @@ function buildToolDefinitions(runtime: NorthstarRuntimeFacade, defaultCwd: strin
           repo_path: repoPathProp,
           repo: repoProp,
           wiki: { type: 'string', enum: WIKI_PROJECTION_MODES, description: 'Wiki projection probe mode ("auto" or "off").' },
+          project_number: projectProp,
         },
       },
       handler: async (a) =>
         runtime.statusAsync({
+          projectNumber: typeof a.project_number === 'string' ? a.project_number : null,
           repoPath: typeof a.repo_path === 'string' ? path.resolve(a.repo_path) : defaultCwd,
           repo: typeof a.repo === 'string' ? a.repo : null,
           wikiMode: (a.wiki as WikiProjectionMode | undefined) ?? 'auto',
@@ -196,7 +205,7 @@ function buildToolDefinitions(runtime: NorthstarRuntimeFacade, defaultCwd: strin
     {
       name: 'northstar_init',
       description:
-        'Zero-click day-0 bootstrap for Northstar: creates canonical orphan branch refs/heads/northstar-roadmap (importing any legacy Wiki), bootstraps standard GitHub labels, optionally enables Wiki via REST, and projects onto GitHub Wiki when ready.',
+        'Check all required GitHub features before creating the roadmap branch and standard labels. Ask the user about preflight.prompt before retrying. Wiki enablement requires explicit approval.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -204,6 +213,8 @@ function buildToolDefinitions(runtime: NorthstarRuntimeFacade, defaultCwd: strin
           repo_path: repoPathProp,
           repo: repoProp,
           vision: { type: 'string', description: 'Optional initial Ultimate Vision paragraph for Trajectory.md.' },
+          project_number: projectProp,
+          allow_partial: partialProp,
           north_stars: { type: 'array', description: 'Optional list of { id, title, outcome } North Star objectives.' },
           non_goals: { type: 'array', description: 'Optional list of explicit Non-Goal strings.' },
           wiki: { type: 'string', enum: WIKI_PROJECTION_MODES, description: 'Wiki projection mode ("auto" default, or "off").' },
@@ -215,6 +226,8 @@ function buildToolDefinitions(runtime: NorthstarRuntimeFacade, defaultCwd: strin
       },
       handler: (a) =>
         runtime.initRepository({
+          projectNumber: typeof a.project_number === 'string' ? a.project_number : null,
+          allowPartial: a.allow_partial === true,
           repoPath: typeof a.repo_path === 'string' ? path.resolve(a.repo_path) : defaultCwd,
           repo: typeof a.repo === 'string' ? a.repo : null,
           vision: typeof a.vision === 'string' ? a.vision : '',
@@ -261,10 +274,12 @@ function buildToolDefinitions(runtime: NorthstarRuntimeFacade, defaultCwd: strin
           repo_path: repoPathProp,
           repo: repoProp,
           commit_limit: { type: 'number', description: 'Maximum commits since last run (default 40).' },
+          wiki: { type: 'string', enum: WIKI_PROJECTION_MODES },
         },
       },
       handler: (a) =>
         runtime.harvest({
+          wikiMode: a.wiki === 'off' ? 'off' : 'auto',
           repoPath: typeof a.repo_path === 'string' ? path.resolve(a.repo_path) : defaultCwd,
           repo: typeof a.repo === 'string' ? a.repo : null,
           commitLimit: typeof a.commit_limit === 'number' ? a.commit_limit : 40,
@@ -355,6 +370,8 @@ function buildToolDefinitions(runtime: NorthstarRuntimeFacade, defaultCwd: strin
           registry: { type: 'object' },
           step: { type: 'object' },
           human_pin: { type: 'boolean' },
+          project_number: projectProp,
+          allow_partial: partialProp,
           sync: { type: 'boolean' },
           autonomy_mode: { type: 'string', enum: AUTONOMY_MODES },
         },
@@ -379,6 +396,8 @@ function buildToolDefinitions(runtime: NorthstarRuntimeFacade, defaultCwd: strin
         if (!val.ok) return { ...val, ok: false, step };
         if (a.sync) {
           return runtime.syncAllSurfaces({
+            projectNumber: typeof a.project_number === 'string' ? a.project_number : null,
+            allowPartial: a.allow_partial === true,
             repoPath: typeof a.repo_path === 'string' ? path.resolve(a.repo_path) : defaultCwd,
             repo: typeof a.repo === 'string' ? a.repo : reg.repo,
             registry: reg,
@@ -405,7 +424,8 @@ function buildToolDefinitions(runtime: NorthstarRuntimeFacade, defaultCwd: strin
           autonomy_mode: { type: 'string', enum: AUTONOMY_MODES },
           promote_tiers: { type: 'array' },
           use_discussions: { type: 'boolean' },
-          project_number: { type: 'string' },
+          project_number: projectProp,
+          allow_partial: partialProp,
           delta: { type: 'object' },
           drift_notes: { type: 'array' },
           trajectory_proposals: { type: 'array' },
@@ -428,6 +448,7 @@ function buildToolDefinitions(runtime: NorthstarRuntimeFacade, defaultCwd: strin
           autonomyMode: (a.autonomy_mode as AutonomyMode | undefined) ?? DEFAULT_AUTONOMY_MODE,
           promoteTiers: Array.isArray(a.promote_tiers) ? (a.promote_tiers as StepTier[]) : DEFAULT_PROMOTE_TIERS,
           useDiscussions: a.use_discussions !== false,
+          allowPartial: a.allow_partial === true,
           projectNumber: typeof a.project_number === 'string' ? a.project_number : null,
           delta: (a.delta as Partial<MergeDelta> | undefined) ?? undefined,
           driftNotes: Array.isArray(a.drift_notes) ? (a.drift_notes as string[]) : undefined,

@@ -1,5 +1,10 @@
 # Documentation Log
 
+## 2026-12-13
+
+- Version 0.5.0 adds [GitHub preflight checks and project selection](reference/mcp-and-cli.md#github-preflight). Full sync can add newly created issues to the selected project.
+- Updated the [setup workflow](architecture/wiki-contract.md#first-wiki-page) and [swarm procedure](architecture/tri-agent-swarm.md#before-a-run) to ask about all setup gaps together and recheck before writing.
+
 ## 2026-12-12
 
 - Fixed [navigation for local and branch pages](architecture/wiki-contract.md#canonical-pages--ownership-rules) and documented how storage reports an unavailable data scanner.

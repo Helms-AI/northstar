@@ -1,10 +1,10 @@
 {
-  "agent-bus extension install Helms-AI/northstar@v0.4.2 --enable\nagent-bus extension health --json": {
-    "harnessPrompt": "Install and enable Helms-AI/northstar v0.4.2 as an Agent Bus extension. Report extension health as JSON.",
+  "agent-bus extension install Helms-AI/northstar@v0.5.0 --enable\nagent-bus extension health --json": {
+    "harnessPrompt": "Install and enable Helms-AI/northstar v0.5.0 as an Agent Bus extension. Report extension health as JSON.",
     "steps": [
       {
-        "harnessPrompt": "Install Helms-AI/northstar v0.4.2 as an Agent Bus extension and enable it.",
-        "command": "agent-bus extension install Helms-AI/northstar@v0.4.2 --enable"
+        "harnessPrompt": "Install Helms-AI/northstar v0.5.0 as an Agent Bus extension and enable it.",
+        "command": "agent-bus extension install Helms-AI/northstar@v0.5.0 --enable"
       },
       {
         "harnessPrompt": "Report the health of the Agent Bus extensions in JSON.",
@@ -17,9 +17,9 @@
   "codex exec --ignore-user-config -s read-only -c model_reasoning_effort='\"medium\"' -o /tmp/northstar-codex-r1.md \"$CODEX_R1_PROMPT\"": "Run the Codex first-round prompt in read-only mode with medium reasoning and no user configuration. Save the result in /tmp/northstar-codex-r1.md.",
   "node scripts/northstar.mts webhook-route --event release --file payload.json": "Use Northstar to route the release webhook in payload.json.",
   "northstar_status": {
-    "harnessPrompt": "Check the roadmap branch and wiki status for this repository without making changes.",
-    "command": "node scripts/northstar.mts status --wiki auto",
-    "mcp": "{\"name\":\"northstar_status\",\"arguments\":{\"wiki\":\"auto\"}}"
+    "harnessPrompt": "Check GitHub features, repository permissions and linked projects. Ask about every setup gap in one question before changing anything.",
+    "command": "node scripts/northstar.mts status",
+    "mcp": "{\"name\":\"northstar_status\",\"arguments\":{}}"
   },
   "northstar_init": {
     "harnessPrompt": "Preview initializing this repository’s Northstar roadmap and wiki without publishing changes.",
@@ -47,7 +47,10 @@
     "mcp": "{\"name\":\"northstar_render\",\"arguments\":{\"registry_path\":\"Roadmap-Registry.md\"}}"
   },
   "northstar_merge": "Merge the review proposals and votes while preserving pinned roadmap decisions.",
-  "northstar_step_upsert": "Create or update the roadmap step I specify and preserve its human decisions.",
+  "northstar_step_upsert": {
+    "harnessPrompt": "Preview pinning existing roadmap step rm-001 as a human decision and show the updated registry without publishing.",
+    "mcp": "{\"name\":\"northstar_step_upsert\",\"arguments\":{\"step\":{\"id\":\"rm-001\"},\"human_pin\":true,\"sync\":false}}"
+  },
   "northstar_sync": {
     "harnessPrompt": "Preview synchronizing the roadmap in Roadmap-Registry.md to GitHub without publishing any changes.",
     "command": "node scripts/northstar.mts sync --file Roadmap-Registry.md --dry-run",
@@ -77,9 +80,16 @@
   "git log": "Show this branch’s commit history.",
   "node scripts/northstar.mts mcp": "Launch Northstar’s MCP server over standard input and output.",
   "node scripts/northstar.mts reconcile": "Reconcile the current Northstar roadmap with this repository.",
-  "node scripts/northstar.mts status": "Show the current Northstar roadmap and wiki status without making changes.",
-  "northstar init": "Initialize Northstar for this repository.",
-  "northstar reconcile": "Bring Northstar’s roadmap and repository artifacts back into sync.",
+  "node scripts/northstar.mts status": {
+    "harnessPrompt": "Check this repository’s GitHub features, permissions and linked projects. Ask me about all setup gaps together before changing anything.",
+    "command": "node scripts/northstar.mts status",
+    "mcp": "{\"name\":\"northstar_status\",\"arguments\":{}}"
+  },
+  "node scripts/northstar.mts sync --file Roadmap-Registry.md --project auto --dry-run": {
+    "harnessPrompt": "Preview syncing Roadmap-Registry.md to GitHub. Select a linked project only if exactly one is eligible. Report any gaps without publishing.",
+    "command": "node scripts/northstar.mts sync --file Roadmap-Registry.md --project auto --dry-run",
+    "mcp": "{\"name\":\"northstar_sync\",\"arguments\":{\"registry_markdown\":\"<contents of Roadmap-Registry.md>\",\"project_number\":\"auto\",\"dry_run\":true}}"
+  },
   "npm --prefix site run sync:deps -- --dry-run": "Preview the shared package updates for the site without changing files.",
   "validate --file <path>": {
     "harnessPrompt": "Validate Roadmap-Registry.md and report broken references, dependency cycles and schema errors.",
@@ -113,10 +123,6 @@
     "command": "node scripts/northstar.mts spi-register",
     "inline": true
   },
-  "northstar_step_upsert(human_pin: true, sync: true)": {
-    "harnessPrompt": "After I confirm the existing roadmap step rm-001, pin it as a human decision, validate the roadmap and synchronize the result to GitHub.",
-    "mcp": "{\"name\":\"northstar_step_upsert\",\"arguments\":{\"step\":{\"id\":\"rm-001\"},\"human_pin\":true,\"sync\":true}}"
-  },
   "node scripts/northstar.mts <cmd>": {
     "harnessPrompt": "Show me the commands and options available from the Northstar CLI.",
     "command": "node scripts/northstar.mts help"
@@ -125,12 +131,12 @@
     "harnessPrompt": "Show me the commands and options available from the Northstar CLI.",
     "command": "node scripts/northstar.mts help"
   },
-  "status [--wiki auto|off]": {
-    "harnessPrompt": "Check the roadmap branch and wiki status for this repository without making changes.",
-    "command": "node scripts/northstar.mts status --wiki auto",
-    "mcp": "{\"name\":\"northstar_status\",\"arguments\":{\"wiki\":\"auto\"}}"
+  "status [--wiki auto|off] [--project <number|auto|none>]": {
+    "harnessPrompt": "Check the wiki and all GitHub setup gaps. Show whether exactly one eligible linked project is available without changing anything.",
+    "command": "node scripts/northstar.mts status --wiki auto --project auto",
+    "mcp": "{\"name\":\"northstar_status\",\"arguments\":{\"wiki\":\"auto\",\"project_number\":\"auto\"}}"
   },
-  "init [--enable-wiki] [--open-wiki] [--wiki auto|off] [--trajectory <path>] [--dry-run] [--no-push]": {
+  "init [--enable-wiki] [--open-wiki] [--wiki auto|off] [--trajectory <path>] [--project <number|auto|none>] [--allow-partial] [--dry-run] [--no-push]": {
     "harnessPrompt": "Preview initializing this repository’s Northstar roadmap and wiki without publishing changes.",
     "command": "node scripts/northstar.mts init --dry-run",
     "mcp": "{\"name\":\"northstar_init\",\"arguments\":{\"dry_run\":true}}"
@@ -145,7 +151,7 @@
     "command": "node scripts/northstar.mts harvest --limit 20",
     "mcp": "{\"name\":\"northstar_harvest\",\"arguments\":{\"commit_limit\":20}}"
   },
-  "sync --file <path> [--base-revision <sha>] [--wiki auto|off] [--mode ...] [--dry-run] [--no-push]": {
+  "sync --file <path> [--base-revision <sha>] [--wiki auto|off] [--mode full-auto|wiki-auto|review] [--project <number|auto|none>] [--allow-partial] [--dry-run] [--no-push]": {
     "harnessPrompt": "Preview synchronizing the roadmap in Roadmap-Registry.md to GitHub without publishing any changes.",
     "command": "node scripts/northstar.mts sync --file Roadmap-Registry.md --dry-run",
     "mcp": "{\"name\":\"northstar_sync\",\"arguments\":{\"registry_markdown\":\"<contents of Roadmap-Registry.md>\",\"dry_run\":true}}"

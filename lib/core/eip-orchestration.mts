@@ -518,9 +518,11 @@ export class SyncCommandRouter {
         options.projectNumber &&
         options.projectNumber !== 'none' &&
         options.projectNumber !== 'auto' &&
-        issueNum !== null &&
-        policy.allowsProjectSync
+        policy.allowsProjectSync &&
+        shouldHaveIssue &&
+        (issueNum !== null || policy.allowsNewIssueCreation)
       ) {
+        // A null number is resolved from this step's preceding UpsertIssue in the same sync.
         commands.push({
           kind: 'SyncProjectItem',
           stepId: step.id,

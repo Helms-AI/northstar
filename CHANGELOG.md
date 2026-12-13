@@ -2,6 +2,14 @@
 
 All notable changes to `northstar` will be documented in this file.
 
+## [0.5.0] - 2026-12-13
+
+### Added
+
+- Status, initialization, harvest and sync now report GitHub features, repository permissions, linked open projects and Projects API access in one preflight check.
+- Initialization and sync pause before writing when setup is incomplete. After reviewing the findings, use `--allow-partial` to accept optional gaps. Required access and an explicitly selected project still need to pass.
+- Choose a linked Projects v2 board by number or use `--project auto` when exactly one is eligible. Full sync can add issues created during the same run. Omit the selector or use `--project none` to skip enrollment.
+
 ## [0.4.2] - 2026-12-12
 
 ### Fixed
