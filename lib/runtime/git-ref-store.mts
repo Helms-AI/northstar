@@ -135,10 +135,19 @@ export class GitRefStore {
     const repo = workspaceRepo(process.cwd(), this.#repo);
     const base = 'https://github.com/' + repo;
     requireIsolation([base + '.git', base + '.wiki.git'].includes(this.remoteUrl.toLowerCase()));
-    for (const flags of [[], ['--push']]) {
-      const resolved = runGit(['-c', 'remote.ns-isolation.url=' + this.remoteUrl,
-        'remote', 'get-url', ...flags, '--all', 'ns-isolation'], { env, allowFail: true });
-      requireIsolation(resolved.ok && resolved.stdout === this.remoteUrl);
+    // Resolve the literal URL without contacting it or registering a temporary remote.
+    const resolved = runGit(['ls-remote', '--get-url', this.remoteUrl], { env, allowFail: true, trimStdout: false });
+    requireIsolation(resolved.ok && resolved.stdout === this.remoteUrl + '\n');
+
+    // ls-remote applies insteadOf only. Deny any matching push-only prefix, including
+    // rules in included files and the bare cache. Exit 1 means no matching keys.
+    const rules = runGit(['config', '--includes', '--null', '--get-regexp', '^url\\..*\\.pushinsteadof$'],
+      { env, allowFail: true, trimStdout: false });
+    if (rules.status === 1 && !rules.stdout && !rules.stderr) return;
+    requireIsolation(rules.ok && rules.stdout.endsWith('\0'));
+    for (const entry of rules.stdout.slice(0, -1).split('\0')) {
+      const separator = entry.indexOf('\n');
+      requireIsolation(separator > 0 && !this.remoteUrl.startsWith(entry.slice(separator + 1)));
     }
   }
 

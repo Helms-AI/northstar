@@ -1,10 +1,10 @@
 {
-  "agent-bus extension install Helms-AI/northstar@v0.5.3 --enable\nagent-bus extension health --json": {
-    "harnessPrompt": "Install and enable Helms-AI/northstar v0.5.3 as an Agent Bus extension. Report extension health as JSON.",
+  "agent-bus extension install Helms-AI/northstar@v0.5.4 --enable\nagent-bus extension health --json": {
+    "harnessPrompt": "Install and enable Helms-AI/northstar v0.5.4 as an Agent Bus extension. Report extension health as JSON.",
     "steps": [
       {
-        "harnessPrompt": "Install Helms-AI/northstar v0.5.3 as an Agent Bus extension and enable it.",
-        "command": "agent-bus extension install Helms-AI/northstar@v0.5.3 --enable"
+        "harnessPrompt": "Install Helms-AI/northstar v0.5.4 as an Agent Bus extension and enable it.",
+        "command": "agent-bus extension install Helms-AI/northstar@v0.5.4 --enable"
       },
       {
         "harnessPrompt": "Report the health of the Agent Bus extensions in JSON.",

@@ -2,6 +2,12 @@
 
 All notable changes to `northstar` will be documented in this file.
 
+## [0.5.4] - 2026-12-13
+
+### Fixed
+
+- Restored branch and Wiki preflight in clean checkouts on Git 2.56.1. Northstar checks fetch and push rewrites without adding a remote.
+
 ## [0.5.3] - 2026-12-13
 
 ### Fixed

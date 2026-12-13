@@ -1,7 +1,7 @@
 {
   "name": "northstar",
   "displayName": "Northstar",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "headline": "Autonomous tri-agent roadmaps, trajectories & webhook routing",
   "summary": "Continuously evolve every repository's roadmap using Antigravity, Claude Code, and Codex — backed by standard GitHub Wikis, Mermaid dependency DAGs, Issues, Discussions, Milestones, Projects v2, and an event-driven EIP webhook router.",
   "marketplace": "ryanhelms/marketplace",
@@ -118,6 +118,11 @@
     }
   ],
   "releases": [
+    {
+      "version": "0.5.4",
+      "date": "2026-12-13",
+      "summary": "Restored branch and Wiki preflight in clean checkouts on Git 2.56.1. Northstar checks fetch and push rewrites without adding a remote."
+    },
     {
       "version": "0.5.3",
       "date": "2026-12-13",
