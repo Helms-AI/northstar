@@ -12,7 +12,7 @@
       }
     ]
   },
-  "claude plugin marketplace add Helms-AI/marketplace\nclaude plugin install northstar@ryanhelms": "Add Helms-AI/marketplace to Claude Code and install Northstar.",
+  "claude plugin marketplace add Helms-AI/marketplace\nclaude plugin install northstar@helms-ai": "Add Helms-AI/marketplace to Claude Code and install Northstar.",
   "claude -p --session-id \"$SESSION_UUID\" \\\n  --allowedTools \"Read,Grep,Glob,Bash(git log *),Bash(git status *)\" \\\n  --output-format json \"$CLAUDE_R1_PROMPT\"": "Run the first review prompt from CLAUDE_R1_PROMPT in SESSION_UUID. Allow only file reads, search and Git log and status. Return JSON.",
   "codex exec --ignore-user-config -s read-only -c model_reasoning_effort='\"medium\"' -o /tmp/northstar-codex-r1.md \"$CODEX_R1_PROMPT\"": "Run the Codex first-round prompt in read-only mode with medium reasoning and no user configuration. Save the result in /tmp/northstar-codex-r1.md.",
   "node scripts/northstar.mts webhook-route --event release --file payload.json": "Use Northstar to route the release webhook in payload.json.",

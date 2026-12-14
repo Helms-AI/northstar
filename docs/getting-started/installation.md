@@ -12,7 +12,7 @@ stale_after: "2027-06-11T21:29:03Z"
 
 # Installation
 
-The GitHub repository is `Helms-AI/marketplace`. Its catalog alias is `ryanhelms`, so use `northstar@ryanhelms` when selecting the plugin.
+The GitHub repository is `Helms-AI/marketplace`. Its catalog alias is `ryanhelms`, so use `northstar@helms-ai` when selecting the plugin.
 
 ## Claude Code
 
@@ -24,7 +24,7 @@ Or via CLI:
 
 ```bash
 claude plugin marketplace add Helms-AI/marketplace
-claude plugin install northstar@ryanhelms
+claude plugin install northstar@helms-ai
 ```
 
 ## OpenAI Codex

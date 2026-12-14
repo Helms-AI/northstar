@@ -84,12 +84,12 @@
     {
       "path": "site/deploy.config.json",
       "owner": "shared",
-      "sha256": "a78cb3e39f5de691296944c8c4f4f4087468aefa5897610e149c9812a5d50faa"
+      "sha256": "13579af58bf7f3b7923a6bc9d7f66a5fd268eef02d1ac864ec2fb20b4bc1f20d"
     },
     {
       "path": "site/plugin.site.json",
       "owner": "shared",
-      "sha256": "c92c546fa8b675903effd2b1d4490253e70d5422066b0d97d22ad1b54536face"
+      "sha256": "70f2ea5a32031a0c06d6fffb7a1fdd42c6390ab2518bc7c944ad34c8b636004d"
     },
     {
       "path": "docs/index.md",

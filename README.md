@@ -16,7 +16,7 @@ Or via CLI:
 
 ```bash
 claude plugin marketplace add Helms-AI/marketplace
-claude plugin install northstar@ryanhelms
+claude plugin install northstar@helms-ai
 ```
 
 ### OpenAI Codex
@@ -25,7 +25,7 @@ claude plugin install northstar@ryanhelms
 codex plugin marketplace add https://github.com/Helms-AI/marketplace
 ```
 
-Then enable `northstar@ryanhelms` via `/plugins`.
+Then enable `northstar@helms-ai` via `/plugins`.
 
 ### Google Antigravity
 

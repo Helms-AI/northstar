@@ -2,6 +2,8 @@
 
 ## 2026-12-14
 
+- Version 0.5.7 uses the `helms-ai` marketplace name in install commands. The catalog was renamed from `ryanhelms`.
+
 - Added canonical `operations.spec.json` (`OperationSpec v1`) covering all 11 `northstar_*` MCP/CLI operations (included in `vendor.json`), read-only guard support (`NORTHSTAR_READ_ONLY=true` and `x-mcp-read-only`) in [MCP & CLI reference](reference/mcp-and-cli.md), and the 5-layer black-box stdio JSON-RPC conformance suite (`test/mcp-kit-conformance.test.mts`).
 
 ## 2026-12-13

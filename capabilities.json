@@ -1,7 +1,7 @@
 {
   "spiVersion": "0.2",
   "plugin": "northstar",
-  "version": "0.5.6",
+  "version": "0.5.7",
   "provides": [
     {
       "contract": "context-provider@1",
@@ -9,8 +9,13 @@
       "id": "northstar",
       "priority": 60,
       "stage": "default",
-      "features": ["collect", "budget-aware"],
-      "transports": ["exec"]
+      "features": [
+        "collect",
+        "budget-aware"
+      ],
+      "transports": [
+        "exec"
+      ]
     }
   ],
   "consumes": [
@@ -19,8 +24,15 @@
       "contractRange": "^1.0.0",
       "cardinality": "singleton",
       "required": false,
-      "requiredFeatures": ["status", "send"],
-      "optionalFeatures": ["rooms", "peers", "webhook-verify"],
+      "requiredFeatures": [
+        "status",
+        "send"
+      ],
+      "optionalFeatures": [
+        "rooms",
+        "peers",
+        "webhook-verify"
+      ],
       "fallback": "builtin-webcrypto-and-subprocess-spool"
     },
     {
@@ -28,8 +40,12 @@
       "contractRange": "^1.0.0",
       "cardinality": "singleton",
       "required": false,
-      "requiredFeatures": ["detect"],
-      "optionalFeatures": ["resolve-homes"],
+      "requiredFeatures": [
+        "detect"
+      ],
+      "optionalFeatures": [
+        "resolve-homes"
+      ],
       "fallback": "builtin-executable-probe"
     },
     {
@@ -37,8 +53,14 @@
       "contractRange": "^0.1.0",
       "cardinality": "singleton",
       "required": false,
-      "requiredFeatures": ["list-targets", "invoke-turn"],
-      "optionalFeatures": ["fanout", "list-sessions"],
+      "requiredFeatures": [
+        "list-targets",
+        "invoke-turn"
+      ],
+      "optionalFeatures": [
+        "fanout",
+        "list-sessions"
+      ],
       "fallback": "builtin-readonly-cli-fallback"
     },
     {
@@ -46,18 +68,25 @@
       "contractRange": "^0.1.0",
       "cardinality": "pipeline",
       "required": false,
-      "requiredFeatures": ["scan-payload", "redact-payload"],
+      "requiredFeatures": [
+        "scan-payload",
+        "redact-payload"
+      ],
       "fallback": "builtin-regex-hygiene"
     }
   ],
   "subscribes": [
     {
       "contract": "agent-messaging@1",
-      "events": ["message.received"]
+      "events": [
+        "message.received"
+      ]
     },
     {
       "contract": "harness-discovery@1",
-      "events": ["instruction.changed"]
+      "events": [
+        "instruction.changed"
+      ]
     }
   ]
 }

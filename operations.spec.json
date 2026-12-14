@@ -3,7 +3,7 @@
   "service": {
     "name": "northstar",
     "toolPrefix": "northstar_",
-    "version": "0.5.6",
+    "version": "0.5.7",
     "description": "Autonomous tri-agent (Antigravity, Claude Code, Codex) roadmap and trajectory system backed by GitHub Wikis, Issues, Discussions, Milestones, Projects v2, and an event-driven EIP webhook router."
   },
   "operations": [

@@ -1,11 +1,11 @@
 {
   "name": "northstar",
   "displayName": "Northstar",
-  "version": "0.5.6",
+  "version": "0.5.7",
   "headline": "Keep your roadmap up to date",
   "summary": "Northstar brings Claude Code, Codex and Antigravity together to review your project’s direction. Follow the plan in GitHub and see which changes depend on each other.",
   "marketplace": "Helms-AI/marketplace",
-  "marketplaceAlias": "ryanhelms",
+  "marketplaceAlias": "helms-ai",
   "repository": "https://github.com/Helms-AI/northstar",
   "license": "MIT",
   "customDomain": "northstar.helms.ai",
@@ -22,7 +22,7 @@
       "label": "OpenAI Codex",
       "harnessPrompt": "Add Helms-AI/marketplace to Codex from GitHub.",
       "command": "codex plugin marketplace add https://github.com/Helms-AI/marketplace",
-      "note": "Open the Codex plugins menu and enable northstar@ryanhelms."
+      "note": "Open the Codex plugins menu and enable northstar@helms-ai."
     },
     {
       "id": "antigravity",
@@ -122,6 +122,11 @@
     }
   ],
   "releases": [
+    {
+      "version": "0.5.7",
+      "date": "2026-12-14",
+      "summary": "Install commands use the helms-ai marketplace name."
+    },
     {
       "version": "0.5.6",
       "date": "2026-12-13",

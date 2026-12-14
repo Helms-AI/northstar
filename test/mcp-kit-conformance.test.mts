@@ -283,7 +283,7 @@ test('Layer 3a: Live stdio JSON-RPC TCK verifies initialize, tools/list, tools/c
       action: 'published',
       repository: { full_name: 'acme/widget' },
       sender: { login: 'ryanhelms', type: 'User' },
-      release: { tag_name: 'v0.5.6' },
+      release: { tag_name: 'v0.5.7' },
     };
     const payloadFile = path.join(repo.dir, 'webhook.json');
     fs.writeFileSync(payloadFile, JSON.stringify(webhookPayload), 'utf8');
@@ -397,7 +397,7 @@ test('Layer 3b: NORTHSTAR_READ_ONLY=true and x-mcp-read-only strip write tools a
           action: 'published',
           repository: { full_name: 'acme/widget' },
           sender: { login: 'ryanhelms', type: 'User' },
-          release: { tag_name: 'v0.5.6' },
+          release: { tag_name: 'v0.5.7' },
         },
       },
     });
@@ -484,7 +484,7 @@ test('Layer 5: Real .mcp.json inline launcher resolves plugin root, boots stdio 
           action: 'published',
           repository: { full_name: 'acme/widget' },
           sender: { login: 'ryanhelms', type: 'User' },
-          release: { tag_name: 'v0.5.6' },
+          release: { tag_name: 'v0.5.7' },
         },
       },
     });

@@ -2,6 +2,10 @@
 
 All notable changes to `northstar` will be documented in this file.
 
+## 0.5.7 (2026-12-14)
+
+- Install commands use the `helms-ai` marketplace name. The marketplace catalog was renamed from `ryanhelms`.
+
 ## [0.5.6] - 2026-12-13
 
 ### Fixed
