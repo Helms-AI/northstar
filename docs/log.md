@@ -1,5 +1,9 @@
 # Documentation Log
 
+## 2026-12-21
+
+- Added the [native roadmap provider](architecture/native-provider.md), a self-contained macOS binary with invented data, and the tests that compare it with the engine.
+
 ## 2026-12-14
 
 - Version 0.5.7 uses the `helms-ai` marketplace name in install commands. The catalog was renamed from `ryanhelms`.
