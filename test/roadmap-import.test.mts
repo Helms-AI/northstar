@@ -6,6 +6,7 @@ import { EFFORTS, IMPACTS, STORE_MARKER_FILE, type RoadmapRegistryInput } from '
 import { OPERATION_INPUTS, parseInput } from '../native/roadmap-contract.mts';
 import { importRoadmap, type RoadmapImport } from '../native/roadmap-import.mts';
 import { OPERATIONS } from '../native/roadmap-operations.mts';
+import { PROVIDER_ID } from './roadmap-fixtures.mts';
 
 const TRAJECTORY = `# Trajectory
 
@@ -47,7 +48,7 @@ const page = (registry: RoadmapRegistryInput): string => `# Roadmap Registry\n\n
 
 function source(changes: Partial<RoadmapImport> = {}): RoadmapImport {
   return {
-    repoSlug: 'invented/bakery', repoPath: '/invented/bakery', revision: 1, branch: 'northstar-roadmap', sha: 'a1b2c3',
+    repoSlug: 'invented/bakery', repoPath: '/invented/bakery', revision: 1, providerID: PROVIDER_ID, branch: 'northstar-roadmap', sha: 'a1b2c3',
     marker: '{"schema":1,"repo":"invented/bakery"}', registry: page(REGISTRY), trajectory: TRAJECTORY, ...changes,
   };
 }
@@ -55,7 +56,7 @@ function source(changes: Partial<RoadmapImport> = {}): RoadmapImport {
 test('the files become a roadmap that the provider accepts and scores', () => {
   const roadmap = importRoadmap(source());
   const input = parseInput(OPERATION_INPUTS.load_workspace, { repoPath: roadmap.repoPath, roadmap });
-  assert.deepEqual(OPERATIONS.load_workspace(input), roadmap, 'the scores are already filled in');
+  assert.deepEqual(OPERATIONS.load_workspace(input, PROVIDER_ID), roadmap, 'the scores are already filled in');
   assert.deepEqual(roadmap.trajectory, {
     vision: 'Bake good bread\nfor every street.\n\nIt should smell of butter.', nonGoals: ['No cakes, not even small ones.', 'No `franchise`.'],
     decisionTriggers: ['When flour doubles in price -> bake less.'], canonicalBranch: 'northstar-roadmap', canonicalSha: 'a1b2c3', wikiProjectionState: 'unavailable',
@@ -74,7 +75,7 @@ test('only steps with the idea status become ideas, and they keep every vote', (
   assert.deepEqual(roadmap.ideas, [{
     id: 'rm-003', title: 'Drone', summary: 'Fly it', tier: 'moonshot', splitNeedsHuman: true, agentPositions: { claude: 'Wait', codex: 'Yes' }, discussionNumber: 7,
   }]);
-  const { changedSteps } = OPERATIONS.steer_idea({ repoPath: roadmap.repoPath, roadmap, ideaID: 'rm-003', action: 'park', actor: 'human' });
+  const { changedSteps } = OPERATIONS.steer_idea({ repoPath: roadmap.repoPath, roadmap, ideaID: 'rm-003', action: 'park', actor: 'human' }, PROVIDER_ID);
   assert.deepEqual(changedSteps, [{ id: 'rm-003', status: 'parked' }]);
 });
 

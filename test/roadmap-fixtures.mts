@@ -3,6 +3,7 @@ import type { OperationName, RepositoryFacts, Roadmap, Step } from '../native/ro
 import type { ProviderIdentity } from '../native/roadmap-provider.mts';
 
 export const CONTRACT = '@helms-ai/northstar-roadmap@1';
+export const PROVIDER_ID = 'invented-provider';
 export const PROJECT = '/invented/bakery';
 
 export const FACTS: RepositoryFacts = { observedAt: '2026-01-02T03:04:05Z', commits: [{ sha: 'abcdef0123', subject: 'Warm the oven' }], issues: [] };
@@ -48,7 +49,7 @@ export const VALID_PARAMS = {
 export const IDENTITY: ProviderIdentity = {
   pluginID: 'example.roadmap',
   version: '9.8.7',
-  offers: [{ id: 'northstar-engine', contract: CONTRACT, contractVersion: '1.1.0', operations: Object.keys(VALID_PARAMS) }],
+  offers: [{ id: PROVIDER_ID, contract: CONTRACT, contractVersion: '1.1.0', operations: Object.keys(VALID_PARAMS) }],
 };
 
 export interface DirectRequest {

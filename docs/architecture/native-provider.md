@@ -22,7 +22,7 @@ You need macOS, Node 24 and Apple Swift 6.4.2. The build stops if the Swift vers
 node native/build.mts --identity identity.json --out <new directory>
 ```
 
-The host's plugin owner supplies the identity file. Lifecycle replies repeat these values exactly.
+The host's plugin owner supplies the identity file. Lifecycle replies repeat these values exactly. Every other reply names the provider by the `id` of the offer for this contract and version. If no offer matches, the provider exits without a reply.
 
 ```json
 {
@@ -30,7 +30,7 @@ The host's plugin owner supplies the identity file. Lifecycle replies repeat the
   "version": "1.0.0",
   "offers": [
     {
-      "id": "northstar-engine",
+      "id": "example-provider",
       "contract": "@helms-ai/northstar-roadmap@1",
       "contractVersion": "1.1.0",
       "operations": [
@@ -144,7 +144,7 @@ An edit is refused only for a problem that it adds. Older faults in the roadmap 
 
 `importRoadmap` in `native/roadmap-import.mts` turns the text of three files into the contract's roadmap. The provider binary does not include it yet, so it needs Node 24.
 
-The host reads the files and passes in their text, the branch and the commit. By default, they are on the `northstar-roadmap` branch: `.northstar/store.json`, `Roadmap-Registry.md` and `Trajectory.md`.
+The host reads the files and passes in their text, the branch, the commit and the provider's ID. By default, they are on the `northstar-roadmap` branch: `.northstar/store.json`, `Roadmap-Registry.md` and `Trajectory.md`.
 
 | Roadmap field | Source |
 | :--- | :--- |
