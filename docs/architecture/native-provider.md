@@ -140,6 +140,29 @@ An edit is refused only for a problem that it adds. Older faults in the roadmap 
 - The engine needs a commit, pull request or release as evidence before it ships a step. The contract has no field for one, so `verify_ship` does not ask for it.
 - The critical path covers remaining work, so it leaves out shipped steps.
 
+## Convert Northstar files into a roadmap
+
+`importRoadmap` in `native/roadmap-import.mts` turns the text of three files into the contract's roadmap. The provider binary does not include it yet, so it needs Node 24.
+
+The host reads the files and passes in their text, the branch and the commit. By default, they are on the `northstar-roadmap` branch: `.northstar/store.json`, `Roadmap-Registry.md` and `Trajectory.md`.
+
+| Roadmap field | Source |
+| :--- | :--- |
+| Objectives | `Trajectory.md`, or the registry's `north_stars` if the trajectory has none |
+| Vision, non-goals and decision triggers | The matching sections of `Trajectory.md` |
+| Steps | Every step in the registry |
+| Effort | XS, S, M, L and XL become 1 to 5 |
+| Impact | Low is 1, Medium is 3, High is 4 and Transformative is 5 |
+| Ideas | Steps with the `idea` status |
+| Agent positions | The step's `consensus` votes that are not empty |
+| Idea needs a person | The `consensus` verdict is `split-needs-human` |
+| Verified criteria | Always empty, because the files do not record them |
+| Wiki state | Always `unavailable`, because the files do not record it |
+
+**Keep the original files too.** The contract has no place for some fields, such as rationale, risk, tags and shipped evidence.
+
+The converter refuses files that name another repository.
+
 ## How the engine runs without Node
 
 The binary holds the engine's own modules from `lib/core`. The build removes only their TypeScript types. QuickJS, a small JavaScript engine written in C, runs them inside the process.
