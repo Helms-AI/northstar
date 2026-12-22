@@ -10,6 +10,7 @@ import { NorthstarRuntimeFacade } from '../lib/runtime/github-adapter.mts';
 import { handleRpc } from '../lib/runtime/mcp-server.mts';
 import { AGENT_INVOCATION_CONTRACT } from '../lib/runtime/spi-port.mts';
 import { swarmProvider } from './swarm-fixtures.mts';
+import { replaceEnv } from './test-env.mts';
 
 const repo = 'acme/demo';
 const issueUrl = 'https://github.com/acme/demo/issues/42';
@@ -90,20 +91,18 @@ function git(cwd: string, ...args: string[]): string {
 function fixture(t: TestContext, scenario: Scenario): Fixture {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'northstar-preflight-'));
   const remote = path.join(dir, 'repo.git');
-  const previous = process.env;
   const cwd = process.cwd();
   // Each test runs synchronously. Restrict Git to local file transport and give
   // the fixture no real credentials, user config, or registered SPI providers.
-  process.env = {
-    PATH: dir + path.delimiter + previous.PATH,
+  replaceEnv(t, {
+    PATH: dir + path.delimiter + process.env.PATH,
     HOME: dir, FIXTURE: dir, SCENARIO: scenario, HARNESS_SPI_HOME: dir,
     GIT_CONFIG_NOSYSTEM: '1', GIT_ALLOW_PROTOCOL: 'file',
     GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com',
     GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.com',
-  };
+  });
   t.after(() => {
     process.chdir(cwd);
-    process.env = previous;
     try {
       assert.equal(fs.readFileSync(path.join(dir, 'unexpected'), 'utf8'), '');
     } finally {
