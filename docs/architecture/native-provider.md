@@ -253,10 +253,10 @@ To update it:
 ## Test the provider
 
 ```sh
-node --test test/roadmap-provider.test.mts test/roadmap-panel.test.mts test/native-provider.test.mts
+node --test test/roadmap-provider.test.mts test/native-provider.test.mts
 ```
 
-The tests send every request type to the binary and to the engine in Node, then compare the bytes. They repeat this for 3,000 generated requests and for roadmaps close to the size limit. They also check that memory stays below 128 MiB. All test data is invented.
+`npm test` also runs the smaller import and panel tests. These two files send every request type to the binary and to the engine in Node, then compare the bytes. They repeat this for 3,000 generated requests and for roadmaps close to the size limit. They also check that memory stays below 128 MiB. All test data is invented.
 
 The native tests allow 2 seconds of CPU and 3 seconds in total. To repeat them in the host's sandbox, set `NORTHSTAR_HOST_PROFILE` to a profile file that defines `WORKER`. Keep that file outside this repository.
 
