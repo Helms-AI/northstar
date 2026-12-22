@@ -7,3 +7,4 @@
 - [Event-Driven Webhook Router](webhook-router.md) — Cloudflare-Worker-native EIP Content-Based Router that kickstarts agents and fast-path syncs
 - [Agent Bus Extension Integration](agent-bus-extension.md) — Attach Northstar via `agent-bus`'s SubprocessExtension & WebhookExtension without touching `agent-bus` core
 - [Design Patterns & Strict TypeScript](patterns.md) — Browser-native strict TypeScript, Gang of Four, Enterprise Integration Patterns, and Atomic Design
+- [Native Roadmap Provider](native-provider.md) — Self-contained, read-only macOS binary that answers roadmap requests with invented data
