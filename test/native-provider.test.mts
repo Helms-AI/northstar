@@ -12,7 +12,7 @@ import { buildEngineBinary, buildNativeProvider, cText, exportSources, nativeToo
 import type { Roadmap, Step } from '../native/roadmap-contract.mts';
 import { handleProviderInput, MAX_PROVIDER_INPUT_BYTES } from '../native/roadmap-provider.mts';
 import { HORIZONS, STATUSES, TIERS } from '../lib/core/types.mts';
-import { FACTS, IDENTITY, makeRoadmap, makeStep, PROJECT, PROVIDER_ID, request, VALID_PARAMS, wrapRequest } from './roadmap-fixtures.mts';
+import { damagedFiles, FACTS, FILES, hugeFiles, IDENTITY, makeRoadmap, makeStep, nestedLists, PROJECT, PROVIDER_ID, registryPage, request, START, VALID_PARAMS, wrapRequest } from './roadmap-fixtures.mts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 /** Optional path to the host's own sandbox profile. Host configuration stays out of this repository. */
@@ -115,6 +115,8 @@ const REQUESTS: readonly unknown[] = [
   request('generate_swarm_brief', { ...VALID_PARAMS.generate_swarm_brief, context: 'é'.repeat(HALF / 2) }), { ...DIRECT, id: '"'.repeat(HALF - 9_000) },
   { ...DIRECT, schema: null }, { schema: 'unknown' }, { ...WORKER, text: 'bad' }, { ...WORKER, id: 'bad' }, { ...WORKER, extra: true },
   ...[{ name: 'upsert_step' }, { version: '1.0.0' }, { contract: 'other@1' }, { extra: true }].map((change) => ({ ...WORKER, operation: { ...WORKER.operation, ...change } })),
+  request('import_roadmap', { ...FILES, registry: 'none' }), request('import_roadmap', { ...FILES, repoSlug: 'invented/cafe' }), request('import_roadmap', { ...FILES, trajectory: `## Non-Goals\n- a${' '.repeat(HALF)}b` }),
+  request('initialize_roadmap', { ...START, repoSlug: 'bakery' }), request('initialize_roadmap', { ...START, objectives: Array.from({ length: 5_000 }, (_, index) => `Goal ${index}`) }),
   PROBE, { ...PROBE, phase: 'health' }, { ...PROBE, phase: 'other' }, { ...PROBE, extra: 1 },
 ];
 
@@ -175,7 +177,9 @@ test('every operation handles a roadmap near the size limit within the time limi
   await forEachInput(Object.entries(VALID_PARAMS), async ([op, params]) => {
     const change = op === 'verify_ship' ? { command: { stepID: 'rm-400', verifiedCriteriaIndices: [0, 1], markShipped: true } }
       : op === 'steer_idea' ? { ideaID: 'rm-400', roadmap: { ...roadmap, steps: roadmap.steps.map((step) => (step.id === 'rm-400' ? { ...step, status: 'idea' } : step)) } } : {};
-    const large = op === 'portfolio_rollup' ? { ...params, roadmaps: [roadmap] } : { ...params, roadmap, ...change };
+    const large = op === 'import_roadmap' ? { ...params, registry: registryPage({ repo: FILES.repoSlug, steps: roadmap.steps.slice(0, 480).map(({ id, title, summary, dependsOn }) => ({ id, title, summary, depends_on: [...dependsOn] })) }) }
+      : op === 'initialize_roadmap' ? { ...params, vision: 'x'.repeat(950_000) }
+      : op === 'portfolio_rollup' ? { ...params, roadmaps: [roadmap] } : { ...params, roadmap, ...change };
     const input = JSON.stringify(request(op, large));
     assert.ok(input.length > 0.85 * MAX_PROVIDER_INPUT_BYTES && input.length < MAX_PROVIDER_INPUT_BYTES, `${input.length}`);
     const started = performance.now();
@@ -239,14 +243,17 @@ function randomRequests(count: number): readonly string[] {
       harvest_reality: { ...project, ...facts },
       generate_swarm_brief: { ...project, ...facts, focusTopic: 'crust', horizon: pick(HORIZONS) },
       validate_and_sync: { ...project, ...facts, dryRun: true },
+      import_roadmap: { ...FILES, registry: registryPage({ repo: FILES.repoSlug, steps: project.roadmap.steps.map(({ id, title, tier, status, horizon, humanPin, dependsOn }) => ({ id, title, tier, status, horizon, human_pin: humanPin, depends_on: [...dependsOn] })) }) },
+      initialize_roadmap: { ...START, vision: pick(['', 'Bread']), nonGoals: some(['No cakes', ''], 3), objectives: some(goals, 2) },
       portfolio_rollup: { projectPaths: [PROJECT], roadmaps: [project.roadmap] },
+      render_panel: { ...project, view: { screen: pick(['roadmap', 'step', 'step', 'objectives', 'ideas']), page: next(3), pageSize: 1 + next(16), stepID: id } },
     }[op];
     return JSON.stringify(request(op, params));
   });
 }
 
-test('the embedded engine matches Node on 2,000 generated requests', { skip }, async () => {
-  const requests = randomRequests(2000);
+test('the embedded engine matches Node on 3,000 generated requests', { skip }, async () => {
+  const requests = randomRequests(3000);
   const expected = requests.map((input) => handleProviderInput(input, IDENTITY).output);
   const outcomes = new Map<string, number>();
   for (const output of expected) {
@@ -263,6 +270,69 @@ test('the embedded engine matches Node on 2,000 generated requests', { skip }, a
   });
 });
 
+test('the embedded engine matches Node on 1,000 damaged imports', { skip }, async () => {
+  const requests = damagedFiles(1000).map((files) => JSON.stringify(request('import_roadmap', files)));
+  const starts = Array.from({ length: requests.length / 20 }, (_, index) => index * 20);
+  await forEachInput(starts, async (start) => {
+    const batch = requests.slice(start, start + 20);
+    const reply = await run(JSON.stringify(batch), undefined, tool);
+    assert.deepEqual(reply, { status: 0, stdout: JSON.stringify(batch.map((input) => handleProviderInput(input, IDENTITY).output)), stderr: '' }, `requests from ${start}`);
+  });
+});
+
+test('huge hostile imports get an answer or a refusal within the limits', { skip }, async (t) => {
+  // Some characters double in size when JSON escapes them.
+  await forEachInput(Object.entries({ ...hugeFiles(480_000), '5,000 YAML lists': nestedLists(5_000, 'yaml'), '20,000 YAML lists': nestedLists(20_000, 'yaml') }), async ([name, files]) => {
+    const input = JSON.stringify(request('import_roadmap', files));
+    assert.ok(input.length < MAX_PROVIDER_INPUT_BYTES, `${name}: ${input.length}`);
+    const started = performance.now();
+    const { status, stdout, stderr } = await run(input);
+    t.diagnostic(`${name}: ${Math.round(performance.now() - started)} ms`);
+    assert.deepEqual([status, stderr], [0, ''], name);
+    const reply = JSON.parse(stdout);
+    if (name.endsWith('YAML lists')) assert.equal(reply.error?.code, 'INVALID_PARAMS', name);
+    assert.ok(reply.ok === true || ['INVALID_PARAMS', 'ROADMAP_TOO_LARGE'].includes(reply.error.code), `${name}: ${stdout.slice(0, 200)}`);
+  });
+});
+
+test('huge hostile starts get an answer or a refusal within the limits', { skip }, async () => {
+  const many = Array.from({ length: 250_000 }, () => 'A');
+  const cases = { objectives: { objectives: many }, 'non-goals': { nonGoals: many }, slashes: { repoSlug: 'a/'.repeat(HALF - 200) }, 'long slug': { repoSlug: 'a'.repeat(950_000) }, 'escaped text': { vision: '\u0001'.repeat(170_000) } };
+  await forEachInput(Object.entries(cases), async ([name, change]) => {
+    const input = JSON.stringify(request('initialize_roadmap', { ...START, ...change }));
+    assert.ok(input.length < MAX_PROVIDER_INPUT_BYTES, `${name}: ${input.length}`);
+    assert.deepEqual(await run(input), { status: 0, stdout: handleProviderInput(input, IDENTITY).output, stderr: '' }, name);
+  });
+});
+
+/** Panels with the most text to clean, or the most to repeat. */
+function hostilePanels(): Readonly<Record<string, object>> {
+  const panel = (screen: string, step: Partial<Step>, trajectory: Partial<Roadmap['trajectory']> = {}): object => {
+    const roadmap = makeRoadmap({ steps: [makeStep('rm-101', step)], ideas: [] });
+    return { repoPath: PROJECT, roadmap: { ...roadmap, trajectory: { ...roadmap.trajectory, ...trajectory } }, view: { screen, page: 0, pageSize: 16, stepID: 'rm-101' } };
+  };
+  const many = Array.from({ length: 100_000 }, () => 'a');
+  return {
+    'long summary': panel('step', { summary: 'x'.repeat(1_000_000) }), 'wide summary': panel('step', { summary: '\u2603'.repeat(330_000) }), 'large but allowed': panel('step', { summary: 'x'.repeat(120_000) }),
+    'hidden marks': panel('objectives', {}, { vision: '\u200b'.repeat(330_000) }), 'control marks': panel('objectives', {}, { vision: '\u0007'.repeat(165_000) }),
+    'spaces': panel('objectives', {}, { vision: ' '.repeat(1_000_000) }), 'line breaks': panel('objectives', {}, { vision: '\n'.repeat(500_000) }), 'mixed marks': panel('objectives', {}, { vision: 'a\u0007\u200b\r'.repeat(80_000) }), 'marks in a summary': panel('step', { summary: '\u200b\n'.repeat(190_000) }),
+    'line ends': panel('objectives', {}, { vision: '\r'.repeat(500_000) }), 'spaces inside': panel('objectives', {}, { vision: `a${' '.repeat(1_000_000)}b` }),
+    'non-goals': panel('objectives', {}, { nonGoals: many }), 'many criteria': panel('step', { exitCriteria: many.slice(0, 80_000), verifiedCriteriaIndices: Array.from({ length: 80_000 }, (_, index) => index + 16) }),
+    'dependencies': panel('step', { dependsOn: many }), 'emoji title': panel('step', { title: '\ud83d\ude00'.repeat(200_000) }),
+  };
+}
+
+test('hostile panels get the same answer as in Node within the limits', { skip }, async (t) => {
+  await forEachInput(Object.entries(hostilePanels()), async ([name, params]) => {
+    const input = JSON.stringify(request('render_panel', params));
+    assert.ok(Buffer.byteLength(input) < MAX_PROVIDER_INPUT_BYTES, `${name}: ${input.length}`);
+    const started = performance.now();
+    const reply = await run(input);
+    t.diagnostic(`${name}: ${Math.round(performance.now() - started)} ms, ${JSON.parse(reply.stdout || '{}').error?.code ?? 'ok'}`);
+    assert.deepEqual(reply, { status: 0, stdout: handleProviderInput(input, IDENTITY).output, stderr: '' }, name);
+  });
+});
+
 function peakFootprint(binary: string, input: string): { readonly status: number | null; readonly bytes: number } {
   const { status, stderr } = spawnSync('/usr/bin/time', ['-l', binary], { input, encoding: 'utf8', maxBuffer: 1 << 26 });
   const value = (label: string): number => Number(new RegExp(`(\\d+)\\s+${label}`).exec(stderr)?.[1]);
@@ -274,7 +344,7 @@ test('memory stays below 128 MiB, even when a script tries to use more', { skip 
   for (const [name, binary, input, status] of [
     ['normal request', provider, JSON.stringify(DIRECT), 0], ['large roadmap', provider, JSON.stringify(request('load_workspace', { repoPath: PROJECT, roadmap: chain(600, 'x'.repeat(1_300)) })), 0],
     ['long chain', provider, JSON.stringify(request('validate_and_sync', { repoPath: PROJECT, roadmap: chain(2_000, ''), dryRun: true })), 0],
-    ['deep input', provider, '['.repeat(MAX_PROVIDER_INPUT_BYTES), 0], ['wide input', provider, `{"params":[${'{},'.repeat(340_000)}1]}`, 0], ['runaway script', tool, '"fill-memory"', 70],
+    ['YAML import', provider, JSON.stringify(request('import_roadmap', hugeFiles(800_000)['YAML items'])), 0], ['many objectives', provider, JSON.stringify(request('initialize_roadmap', { ...START, objectives: Array.from({ length: 250_000 }, () => 'A') })), 0], ['large step panel', provider, JSON.stringify(request('render_panel', hostilePanels()['wide summary'] ?? {})), 0], ['line break panel', provider, JSON.stringify(request('render_panel', hostilePanels()['line breaks'] ?? {})), 0], ['many criteria panel', provider, JSON.stringify(request('render_panel', hostilePanels()['many criteria'] ?? {})), 0], ['deep input', provider, '['.repeat(MAX_PROVIDER_INPUT_BYTES), 0], ['wide input', provider, `{"params":[${'{},'.repeat(340_000)}1]}`, 0], ['runaway script', tool, '"fill-memory"', 70],
   ] as const) {
     const peak = peakFootprint(binary, input);
     t.diagnostic(`${name}: ${(peak.bytes / 1024 / 1024).toFixed(1)} MiB`);

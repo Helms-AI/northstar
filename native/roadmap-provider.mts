@@ -3,7 +3,7 @@
 
 import {
   isObject, isOperation, OPERATION_INPUTS, parseInput, Refusal, ROADMAP_CONTRACT, ROADMAP_CONTRACT_VERSION, type JsonObject, type OperationName,
-  type RoadmapOperations,
+  type RoadmapOperations, utf8Length,
 } from './roadmap-contract.mts';
 import { OPERATIONS } from './roadmap-operations.mts';
 
@@ -48,16 +48,6 @@ function parseObject(text: string): JsonObject | null {
 
 function hasExactKeys(value: JsonObject, keys: readonly string[]): boolean {
   return Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
-}
-
-/** Counts bytes from code points, because QuickJS has no TextEncoder. */
-function utf8Length(text: string): number {
-  let bytes = 0;
-  for (const char of text) {
-    const point = char.codePointAt(0) ?? 0;
-    bytes += point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4;
-  }
-  return bytes;
 }
 
 function accept(value: object): ProviderReply {
