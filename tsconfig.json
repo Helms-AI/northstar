@@ -20,5 +20,5 @@
     "typeRoots": ["./site/node_modules/@types"],
     "types": ["node"]
   },
-  "include": ["lib/**/*.mts", "scripts/**/*.mts", "test/**/*.mts"]
+  "include": ["lib/**/*.mts", "native/**/*.mts", "scripts/**/*.mts", "test/**/*.mts"]
 }

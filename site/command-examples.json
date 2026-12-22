@@ -161,5 +161,7 @@
     "harnessPrompt": "Preview synchronizing the roadmap in Roadmap-Registry.md to GitHub without publishing any changes.",
     "command": "node scripts/northstar.mts sync --file Roadmap-Registry.md --dry-run",
     "mcp": "{\"name\":\"northstar_sync\",\"arguments\":{\"registry_markdown\":\"<contents of Roadmap-Registry.md>\",\"dry_run\":true}}"
-  }
+  },
+  "node native/build.mts --identity identity.json --out <new directory>": "Build the native roadmap provider with the plugin details in identity.json. Save it in a new directory.",
+  "node --test test/roadmap-provider.test.mts test/native-provider.test.mts": "Test the native roadmap provider against the engine rules. Tell me if any test was skipped."
 }
