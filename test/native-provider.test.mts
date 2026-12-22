@@ -12,7 +12,7 @@ import { buildEngineBinary, buildNativeProvider, cText, exportSources, nativeToo
 import type { Roadmap, Step } from '../native/roadmap-contract.mts';
 import { handleProviderInput, MAX_PROVIDER_INPUT_BYTES } from '../native/roadmap-provider.mts';
 import { HORIZONS, STATUSES, TIERS } from '../lib/core/types.mts';
-import { FACTS, FILES, IDENTITY, makeRoadmap, makeStep, PROJECT, PROVIDER_ID, registryPage, request, VALID_PARAMS, wrapRequest } from './roadmap-fixtures.mts';
+import { damagedFiles, FACTS, FILES, hugeFiles, IDENTITY, makeRoadmap, makeStep, PROJECT, PROVIDER_ID, registryPage, request, VALID_PARAMS, wrapRequest } from './roadmap-fixtures.mts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 /** Optional path to the host's own sandbox profile. Host configuration stays out of this repository. */
@@ -266,6 +266,30 @@ test('the embedded engine matches Node on 2,000 generated requests', { skip }, a
   });
 });
 
+test('the embedded engine matches Node on 1,000 damaged imports', { skip }, async () => {
+  const requests = damagedFiles(1000).map((files) => JSON.stringify(request('import_roadmap', files)));
+  const starts = Array.from({ length: requests.length / 20 }, (_, index) => index * 20);
+  await forEachInput(starts, async (start) => {
+    const batch = requests.slice(start, start + 20);
+    const reply = await run(JSON.stringify(batch), undefined, tool);
+    assert.deepEqual(reply, { status: 0, stdout: JSON.stringify(batch.map((input) => handleProviderInput(input, IDENTITY).output)), stderr: '' }, `requests from ${start}`);
+  });
+});
+
+test('huge hostile imports get an answer or a refusal within the limits', { skip }, async (t) => {
+  // Some characters double in size when JSON escapes them.
+  await forEachInput(Object.entries(hugeFiles(480_000)), async ([name, files]) => {
+    const input = JSON.stringify(request('import_roadmap', files));
+    assert.ok(input.length < MAX_PROVIDER_INPUT_BYTES, `${name}: ${input.length}`);
+    const started = performance.now();
+    const { status, stdout, stderr } = await run(input);
+    t.diagnostic(`${name}: ${Math.round(performance.now() - started)} ms`);
+    assert.deepEqual([status, stderr], [0, ''], name);
+    const reply = JSON.parse(stdout);
+    assert.ok(reply.ok === true || ['INVALID_PARAMS', 'ROADMAP_TOO_LARGE'].includes(reply.error.code), `${name}: ${stdout.slice(0, 200)}`);
+  });
+});
+
 function peakFootprint(binary: string, input: string): { readonly status: number | null; readonly bytes: number } {
   const { status, stderr } = spawnSync('/usr/bin/time', ['-l', binary], { input, encoding: 'utf8', maxBuffer: 1 << 26 });
   const value = (label: string): number => Number(new RegExp(`(\\d+)\\s+${label}`).exec(stderr)?.[1]);
@@ -277,7 +301,7 @@ test('memory stays below 128 MiB, even when a script tries to use more', { skip 
   for (const [name, binary, input, status] of [
     ['normal request', provider, JSON.stringify(DIRECT), 0], ['large roadmap', provider, JSON.stringify(request('load_workspace', { repoPath: PROJECT, roadmap: chain(600, 'x'.repeat(1_300)) })), 0],
     ['long chain', provider, JSON.stringify(request('validate_and_sync', { repoPath: PROJECT, roadmap: chain(2_000, ''), dryRun: true })), 0],
-    ['deep input', provider, '['.repeat(MAX_PROVIDER_INPUT_BYTES), 0], ['wide input', provider, `{"params":[${'{},'.repeat(340_000)}1]}`, 0], ['runaway script', tool, '"fill-memory"', 70],
+    ['YAML import', provider, JSON.stringify(request('import_roadmap', hugeFiles(800_000)['YAML items'])), 0], ['deep input', provider, '['.repeat(MAX_PROVIDER_INPUT_BYTES), 0], ['wide input', provider, `{"params":[${'{},'.repeat(340_000)}1]}`, 0], ['runaway script', tool, '"fill-memory"', 70],
   ] as const) {
     const peak = peakFootprint(binary, input);
     t.diagnostic(`${name}: ${(peak.bytes / 1024 / 1024).toFixed(1)} MiB`);

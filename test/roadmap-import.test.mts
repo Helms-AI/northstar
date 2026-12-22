@@ -4,7 +4,7 @@ import test from 'node:test';
 import { EFFORTS, IMPACTS, STORE_MARKER_FILE, type RoadmapRegistryInput } from '../lib/core/types.mts';
 import { OPERATION_INPUTS, parseInput, Refusal, type ImportInput, type Roadmap } from '../native/roadmap-contract.mts';
 import { OPERATIONS } from '../native/roadmap-operations.mts';
-import { FILES, PROVIDER_ID, REGISTRY, registryPage } from './roadmap-fixtures.mts';
+import { damagedFiles, FILES, PROVIDER_ID, REGISTRY, registryPage } from './roadmap-fixtures.mts';
 
 const TRAJECTORY = `# Trajectory
 
@@ -124,23 +124,11 @@ test('long runs of blank text do not slow the import down', () => {
 });
 
 test('damaged file text gives a valid roadmap or a refusal, and never changes built-in objects', () => {
-  const pieces = ['\n', '  ', '- ', '## ', '```', '```yaml\n', '```json\n', '"', ':', '{', '[', '|', '&a', '*a', '__proto__:', 'constructor:', 'null', '1e999', '\u0000', '\u202e', '\ud800', 'steps:\n'];
-  let seed = 1;
-  const below = (limit: number): number => {
-    seed = (Math.imul(seed, 1_103_515_245) + 12_345) >>> 0;
-    return (seed >>> 8) % limit;
-  };
-  const damage = (text: string): string => {
-    const start = below(text.length + 1);
-    return text.slice(0, start) + (pieces[below(pieces.length)] ?? '').repeat(1 + below(5)) + text.slice(start + below(40));
-  };
   const builtIns = Object.getOwnPropertyNames(Object.prototype).join();
   const outcomes = { accepted: 0, refused: 0 };
-  for (let round = 0; round < 3000; round += 1) {
-    const input: ImportInput = { ...FILES, registry: damage(damage(FILES.registry)), trajectory: damage(damage(FILES.trajectory)) };
+  for (const [round, input] of damagedFiles(3000).entries()) {
     try {
-      const roadmap = OPERATIONS.import_roadmap(parseInput(OPERATION_INPUTS.import_roadmap, input), PROVIDER_ID);
-      parseInput(OPERATION_INPUTS.load_workspace, { repoPath: FILES.repoPath, roadmap });
+      parseInput(OPERATION_INPUTS.load_workspace, { repoPath: FILES.repoPath, roadmap: importRoadmap(input) });
       outcomes.accepted += 1;
     } catch (error) {
       assert.ok(error instanceof Refusal, `Round ${round}: ${String(error)}`);

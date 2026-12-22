@@ -98,3 +98,31 @@ export function wrapRequest(op: string, params: unknown, id?: string): WorkerReq
     operation: { contract: CONTRACT, version: CONTRACT_VERSION, name: op }, text: JSON.stringify(inner),
   };
 }
+
+/** Files with random damage. Seeded, so a failure always repeats. */
+export function damagedFiles(count: number): readonly ImportInput[] {
+  const pieces = ['\n', '  ', '- ', '## ', '```', '```yaml\n', '```json\n', '"', ':', '{', '[', '|', '&a', '*a', '__proto__:', 'constructor:', 'null', '1e999', '\u0000', '\u202e', '\ud800', 'steps:\n'];
+  let seed = 1;
+  const below = (limit: number): number => {
+    seed = (Math.imul(seed, 1_103_515_245) + 12_345) >>> 0;
+    return (seed >>> 8) % limit;
+  };
+  const damage = (text: string): string => {
+    const start = below(text.length + 1);
+    return text.slice(0, start) + (pieces[below(pieces.length)] ?? '').repeat(1 + below(5)) + text.slice(start + below(40));
+  };
+  return Array.from({ length: count }, () => ({ ...FILES, registry: damage(damage(FILES.registry)), trajectory: damage(damage(FILES.trajectory)) }));
+}
+
+/** Files that make a careless parser slow, or use up its memory or stack. */
+export function hugeFiles(size: number): Readonly<Record<string, ImportInput>> {
+  const fill = (text: string): string => text.repeat(Math.floor(size / text.length));
+  const yaml = (text: string): ImportInput => ({ ...FILES, registry: `\`\`\`yaml\n${text}\n\`\`\`` });
+  return {
+    'blank lines': { ...FILES, registry: `\`\`\`yaml${fill('\n')}` }, 'open fences': { ...FILES, registry: fill('```yaml\n') }, 'backticks': { ...FILES, registry: fill('`') },
+    'nested JSON': { ...FILES, registry: `\`\`\`json\n${fill('[')}\n\`\`\`` }, 'nested YAML list': yaml(`steps: ${fill('[')}`), 'nested YAML keys': yaml(Array.from({ length: Math.floor(Math.sqrt(size)) }, (_, depth) => `${' '.repeat(depth)}a:`).join('\n')),
+    'YAML items': yaml(`steps:\n${fill('  - a\n')}`), 'commas': yaml(`steps: [${fill(',')}]`), 'quotes': yaml(`repo: ${fill('"')}`), 'colons': yaml(fill('a:')), 'comments': yaml(fill(' #')),
+    'spaces in a bullet': { ...FILES, trajectory: `## Non-Goals\n- a${fill(' ')}b` }, 'bullets': { ...FILES, trajectory: `## Non-Goals\n${fill('- a\n')}` },
+    'headings': { ...FILES, trajectory: fill('\n## ') }, 'objectives': { ...FILES, trajectory: fill('- **NS-1 ') }, 'marker': { ...FILES, marker: fill('[') },
+  };
+}
