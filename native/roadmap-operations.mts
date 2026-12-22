@@ -13,8 +13,6 @@ import {
   type StepChange, type SwarmBrief, type SyncInput, type SyncReceipt, type UpsertInput, type VerifyInput,
 } from './roadmap-contract.mts';
 
-export const ROADMAP_PROVIDER_ID = 'northstar-engine' as const;
-
 /** The engine has four impact levels. Level 3 counts as Medium in its analysis, and replies keep the saved number. */
 const IMPACT_LEVELS: readonly StepImpact[] = ['Low', 'Medium', 'Medium', 'High', 'Transformative'];
 /** The engine stamps its own copy of a step. That copy is never returned, so any fixed date works. */
@@ -27,7 +25,7 @@ function openRoadmap(repoPath: string, saved: Roadmap | undefined): Roadmap {
     return {
       revision: 0, repoSlug: lastParts(repoPath, 2), repoPath, initialized: false,
       trajectory: { vision: '', nonGoals: [], decisionTriggers: [], canonicalBranch: '', canonicalSha: '', wikiProjectionState: 'disabled' },
-      objectives: [], steps: [], ideas: [], providerId: ROADMAP_PROVIDER_ID, usedFallback: false,
+      objectives: [], steps: [], ideas: [], providerId: '', usedFallback: false,
     };
   }
   if (saved.repoPath !== repoPath) throw new Refusal('INVALID_PARAMS', 'The roadmap belongs to another project.');
@@ -77,12 +75,12 @@ function score(roadmap: Roadmap): readonly Objective[] {
   });
 }
 
-function loadWorkspace({ repoPath, roadmap: saved }: ProjectInput): Roadmap {
+function loadWorkspace({ repoPath, roadmap: saved }: ProjectInput, providerID: string): Roadmap {
   const roadmap = openRoadmap(repoPath, saved);
   const known = new Set(roadmap.ideas.map(({ id }) => id));
   const unsaved = roadmap.steps.filter(({ id, status }) => status === 'idea' && !known.has(id))
     .map(({ id, title, summary, tier }): Idea => ({ id, title, summary, tier, splitNeedsHuman: false, agentPositions: {} }));
-  return { ...roadmap, objectives: score(roadmap), ideas: [...roadmap.ideas, ...unsaved], providerId: ROADMAP_PROVIDER_ID, usedFallback: false };
+  return { ...roadmap, objectives: score(roadmap), ideas: [...roadmap.ideas, ...unsaved], providerId: providerID, usedFallback: false };
 }
 
 /** Asks the engine whether agents may change this step. */
@@ -271,7 +269,7 @@ function portfolioRollup({ projectPaths, roadmaps = [] }: PortfolioInput): Portf
   };
 }
 
-export const OPERATIONS: { readonly [K in OperationName]: (input: RoadmapOperations[K]['input']) => RoadmapOperations[K]['result'] } = {
+export const OPERATIONS: { readonly [K in OperationName]: (input: RoadmapOperations[K]['input'], providerID: string) => RoadmapOperations[K]['result'] } = {
   load_workspace: loadWorkspace,
   upsert_step: upsertStep,
   steer_idea: steerIdea,

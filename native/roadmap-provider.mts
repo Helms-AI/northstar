@@ -5,7 +5,7 @@ import {
   isObject, isOperation, OPERATION_INPUTS, parseInput, Refusal, ROADMAP_CONTRACT, ROADMAP_CONTRACT_VERSION, type JsonObject, type OperationName,
   type RoadmapOperations,
 } from './roadmap-contract.mts';
-import { OPERATIONS, ROADMAP_PROVIDER_ID } from './roadmap-operations.mts';
+import { OPERATIONS } from './roadmap-operations.mts';
 
 /** One megabyte. native/main.swift stops reading at the same size. */
 export const MAX_PROVIDER_INPUT_BYTES = 1_048_576;
@@ -23,7 +23,7 @@ export interface ProviderOffer {
   readonly operations: readonly string[];
 }
 
-/** Supplied when the provider is built, so the engine never hard-codes a consumer's identity. */
+/** Supplied by the host's build, so the engine never hard-codes a consumer's identity or its own provider ID. */
 export interface ProviderIdentity {
   readonly pluginID: string;
   readonly version: string;
@@ -64,11 +64,17 @@ function accept(value: object): ProviderReply {
   return { exitCode: 0, output: JSON.stringify(value) };
 }
 
-const headerFor = (id: string): object => ({ spi: '0.2', id, provider: ROADMAP_PROVIDER_ID, contractVersion: ROADMAP_CONTRACT_VERSION });
+/** Both IDs that a reply repeats. */
+interface ReplyTo {
+  readonly provider: string;
+  readonly id: string;
+}
+
+const headerFor = ({ provider, id }: ReplyTo): object => ({ spi: '0.2', id, provider, contractVersion: ROADMAP_CONTRACT_VERSION });
 const requestID = ({ id }: JsonObject): string => (typeof id === 'string' && id !== '' ? id : UNKNOWN_ID);
 
-function refuse(id: string, { code, message }: Refusal): ProviderReply {
-  return accept({ ...headerFor(id), ok: false, error: { code, message, retryable: false } });
+function refuse(to: ReplyTo, { code, message }: Refusal): ProviderReply {
+  return accept({ ...headerFor(to), ok: false, error: { code, message, retryable: false } });
 }
 
 const tooLarge = (): Refusal => new Refusal('ROADMAP_TOO_LARGE', `A message can hold at most ${MAX_PROVIDER_INPUT_BYTES} bytes.`);
@@ -77,35 +83,35 @@ const tooLarge = (): Refusal => new Refusal('ROADMAP_TOO_LARGE', `A message can 
 const ranOut = (error: unknown): boolean => error instanceof Error && (error instanceof RangeError || error.name === 'InternalError');
 
 /** Replaces a reply that is too large. A long request ID can also be the cause, so the last resort leaves it out. */
-function fit(reply: ProviderReply, id: string, wrap: (reply: ProviderReply) => ProviderReply): ProviderReply {
-  for (const candidate of [() => reply, () => refuse(id, tooLarge())]) {
+function fit(reply: ProviderReply, to: ReplyTo, wrap: (reply: ProviderReply) => ProviderReply): ProviderReply {
+  for (const candidate of [() => reply, () => refuse(to, tooLarge())]) {
     const wrapped = wrap(candidate());
     if (utf8Length(wrapped.output) <= MAX_PROVIDER_OUTPUT_BYTES) return wrapped;
   }
-  return wrap(refuse(UNKNOWN_ID, tooLarge()));
+  return wrap(refuse({ ...to, id: UNKNOWN_ID }, tooLarge()));
 }
 
-function perform<K extends OperationName>(op: K, params: unknown): RoadmapOperations[K]['result'] {
-  return OPERATIONS[op](parseInput(OPERATION_INPUTS[op], params));
+function perform<K extends OperationName>(op: K, params: unknown, provider: string): RoadmapOperations[K]['result'] {
+  return OPERATIONS[op](parseInput(OPERATION_INPUTS[op], params), provider);
 }
 
-function answerDirect(request: JsonObject): ProviderReply {
+function answerDirect(request: JsonObject, provider: string): ProviderReply {
   const { spi, contract, op, params } = request;
-  const id = requestID(request);
+  const to: ReplyTo = { provider, id: requestID(request) };
   try {
-    if (spi !== '0.2' || request['id'] !== id || contract !== ROADMAP_CONTRACT || typeof op !== 'string') {
+    if (spi !== '0.2' || request['id'] !== to.id || contract !== ROADMAP_CONTRACT || typeof op !== 'string') {
       throw new Refusal('INVALID_PARAMS', 'The protocol, contract, operation or request ID is wrong.');
     }
     if (!isOperation(op)) throw new Refusal('UNSUPPORTED_OP', 'The roadmap contract has no such operation.');
-    return accept({ ...headerFor(id), ok: true, result: perform(op, params) });
+    return accept({ ...headerFor(to), ok: true, result: perform(op, params, provider) });
   } catch (error) {
-    if (error instanceof Refusal) return refuse(id, error);
-    if (ranOut(error)) return refuse(id, new Refusal('ROADMAP_TOO_LARGE', 'The roadmap links too many steps in one chain.'));
+    if (error instanceof Refusal) return refuse(to, error);
+    if (ranOut(error)) return refuse(to, new Refusal('ROADMAP_TOO_LARGE', 'The roadmap links too many steps in one chain.'));
     throw error;
   }
 }
 
-function answerWorker(request: JsonObject): ProviderReply {
+function answerWorker(request: JsonObject, provider: string): ProviderReply {
   const { schema, id, operation, text } = request;
   if (!hasExactKeys(request, ['schema', 'id', 'operation', 'text']) || typeof id !== 'string' || !UUID.test(id) ||
     !isObject(operation) || !hasExactKeys(operation, ['contract', 'version', 'name']) || operation['contract'] !== ROADMAP_CONTRACT ||
@@ -114,8 +120,8 @@ function answerWorker(request: JsonObject): ProviderReply {
   const inner = parseObject(text);
   if (!inner || inner['op'] !== operation['name']) return REJECTED;
   // The envelope already names the contract, so the inner request can leave it out.
-  const reply = answerDirect(Object.hasOwn(inner, 'contract') ? inner : { ...inner, contract: ROADMAP_CONTRACT });
-  return fit(reply, requestID(inner), ({ output }) => accept({ schema, id, operation, text: output }));
+  const reply = answerDirect(Object.hasOwn(inner, 'contract') ? inner : { ...inner, contract: ROADMAP_CONTRACT }, provider);
+  return fit(reply, { provider, id: requestID(inner) }, ({ output }) => accept({ schema, id, operation, text: output }));
 }
 
 function answerLifecycle(request: JsonObject, identity: ProviderIdentity): ProviderReply {
@@ -129,14 +135,23 @@ function answerLifecycle(request: JsonObject, identity: ProviderIdentity): Provi
   return accept({ ...request, pluginID, version, offers, operations, healthy: true });
 }
 
+/** The provider's ID is the ID of the offer for this contract and version. */
+function providerID({ offers }: ProviderIdentity): string {
+  const offer = offers.find(({ contract, contractVersion }) => contract === ROADMAP_CONTRACT && contractVersion === ROADMAP_CONTRACT_VERSION);
+  if (!offer) throw new Error(`The identity has no offer for ${ROADMAP_CONTRACT} ${ROADMAP_CONTRACT_VERSION}.`);
+  return offer.id;
+}
+
 export function handleProviderInput(input: string, identity: ProviderIdentity): ProviderReply {
-  if (utf8Length(input) > MAX_PROVIDER_INPUT_BYTES) return refuse(UNKNOWN_ID, tooLarge());
+  const provider = providerID(identity);
+  const unknown: ReplyTo = { provider, id: UNKNOWN_ID };
+  if (utf8Length(input) > MAX_PROVIDER_INPUT_BYTES) return refuse(unknown, tooLarge());
   const request = parseObject(input);
-  if (!request) return refuse(UNKNOWN_ID, new Refusal('INVALID_PARAMS', 'The request is not a JSON object.'));
+  if (!request) return refuse(unknown, new Refusal('INVALID_PARAMS', 'The request is not a JSON object.'));
   switch (request['schema']) {
-    case 'workshop-worker@1': return answerWorker(request);
+    case 'workshop-worker@1': return answerWorker(request, provider);
     case 'workshop-lifecycle-probe@1': return answerLifecycle(request, identity);
-    case undefined: return fit(answerDirect(request), requestID(request), (reply) => reply);
+    case undefined: return fit(answerDirect(request, provider), { provider, id: requestID(request) }, (reply) => reply);
     default: return REJECTED;
   }
 }
