@@ -3,11 +3,11 @@ type: Architecture
 title: Native Roadmap Provider
 description: How to build and test the self-contained, read-only macOS provider that answers roadmap requests with invented data.
 status: draft
-tags: [architecture, spi, provider, swift, macos]
+tags: [architecture, spi, provider, quickjs, macos]
 generated:
   by: northstar/0.5.7
-  at: "2026-12-21T04:00:00Z"
-stale_after: "2027-06-19T04:00:00Z"
+  at: "2026-12-22T13:00:00Z"
+stale_after: "2027-06-20T13:00:00Z"
 ---
 
 # Native Roadmap Provider
@@ -16,7 +16,7 @@ stale_after: "2027-06-19T04:00:00Z"
 
 ## Build the provider
 
-You need macOS, Node 24 and Apple Swift 6.4.2. The build stops if the Swift version differs, because another compiler can produce different bytes.
+You need macOS, Node 24 and Apple Swift 6.4.2. The build stops if the Swift version differs, because a different compiler can produce different bytes.
 
 ```sh
 node native/build.mts --identity identity.json --out <new directory>
@@ -55,19 +55,38 @@ The process reads one JSON object, writes one reply and exits. Input and output 
 
 The contract scores impact from 1 to 5, but the engine has four levels. Low is 1, Medium is 2, High is 4 and Transformative is 5. Effort maps directly from XS (1) to XL (5).
 
-## Why the rules exist twice
+## How the engine runs without Node
 
-The provider must run without a JavaScript engine, so it cannot use the engine's TypeScript directly. `native/Engine.swift` therefore repeats the rules for merging proposals, protecting pins, validating, ordering and scoring.
+The binary holds the engine's own modules from `lib/core`. The build removes only their TypeScript types. QuickJS, a small JavaScript engine written in C, runs them inside the process.
 
-`lib/core` stays the source of truth. `native/reference-provider.mts` answers the same requests with the real engine rules. Tests compare both versions on every request type and on 2,000 generated roadmaps.
+| File | Purpose |
+| :--- | :--- |
+| `native/main.swift` | Reads the request, checks its size and writes the reply |
+| `native/bridge.c` | Starts QuickJS with a 64 MiB memory limit and loads the modules |
+| `native/roadmap-provider.mts` | Checks requests and calls the engine rules |
+| `native/disposable-workspaces.mts` | Holds the invented data |
+| `native/quickjs-host.mts` | Adds numeric sorting of objective IDs, which QuickJS lacks. It refuses any other text comparison |
 
-The Swift rules cover only `update`, `defer` and `promote` proposals for existing steps. They do not cover completion or new steps. The build stops if the invented data needs more.
+## Update QuickJS
+
+`native/vendor/quickjs/` holds QuickJS-ng 0.18.0 and its MIT licence, unchanged. The build stops if a file does not match its pinned SHA-256 digest.
+
+QuickJS runs only the embedded modules. Requests are parsed as JSON and never run as code. Still, watch its [security advisories](https://github.com/quickjs-ng/quickjs/security/advisories).
+
+To update it:
+
+1. Download `quickjs-amalgam.zip` from the new release and check its published digest.
+2. Replace `quickjs-amalgam.c`, `quickjs.h` and `LICENSE`.
+3. Update the version, commit and digests in `native/build.mts`.
+4. Run the tests on a Mac.
 
 ## Test the provider
 
 ```sh
 node --test test/roadmap-provider.test.mts test/native-provider.test.mts
 ```
+
+The tests send every request type to the binary and to the engine in Node, then compare the bytes. They repeat this for 2,000 generated roadmaps. They also check that memory stays below 128 MiB.
 
 The native tests allow 2 seconds of CPU and 3 seconds in total. To repeat them in the host's sandbox, set `NORTHSTAR_HOST_PROFILE` to a profile file that defines `WORKER`. Keep that file outside this repository.
 

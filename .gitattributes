@@ -1,0 +1,2 @@
+# Vendored byte for byte. native/build.mts checks each file against a pinned digest.
+native/vendor/quickjs/** -text -whitespace linguist-vendored

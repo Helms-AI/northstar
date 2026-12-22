@@ -1,5 +1,5 @@
-// Reference for the native provider, built on the real engine rules. Tests compare the Swift version to this one.
-// Read-only and pure: one request in, one reply out, using invented data.
+// Read-only roadmap provider. It applies the engine's own rules to invented data.
+// Pure: one request in, one reply out. native/build.mts embeds this file and lib/core in the binary.
 
 import { analyzeGraph } from '../lib/core/dag.mts';
 import { DISPOSABLE_DATE, DISPOSABLE_WORKSPACES, type DisposablePath } from './disposable-workspaces.mts';
@@ -128,8 +128,14 @@ function isDisposablePath(value: unknown): value is DisposablePath {
   return typeof value === 'string' && Object.hasOwn(DISPOSABLE_WORKSPACES, value);
 }
 
+/** Counts bytes from code points, because QuickJS has no TextEncoder. */
 function utf8Length(text: string): number {
-  return new TextEncoder().encode(text).length;
+  let bytes = 0;
+  for (const char of text) {
+    const point = char.codePointAt(0) ?? 0;
+    bytes += point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4;
+  }
+  return bytes;
 }
 
 function toStep(step: RoadmapStep): WorkspaceStep {
@@ -179,7 +185,7 @@ export interface RoadmapProjection {
   readonly ideas: readonly WorkspaceIdea[];
 }
 
-/** Everything the engine decides about a roadmap. The Swift version must return the same value. */
+/** Everything the engine decides about a roadmap. */
 export function projectRoadmap(source: RoadmapRegistry, proposals: readonly ProposalInput[]): RoadmapProjection {
   const { registry, validation, delta } = mergeProposals(source, { proposals, today: DISPOSABLE_DATE });
   if (!validation.ok) return { ok: false, skippedPinned: [], objectives: [], steps: [], ideas: [] };

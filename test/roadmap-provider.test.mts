@@ -8,7 +8,7 @@ import {
   MAX_PROVIDER_INPUT_BYTES,
   type ProviderIdentity,
   type ProviderReply,
-} from '../native/reference-provider.mts';
+} from '../native/roadmap-provider.mts';
 
 const CONTRACT = '@helms-ai/northstar-roadmap@1';
 const IDENTITY: ProviderIdentity = {

@@ -1,5 +1,9 @@
 # Documentation Log
 
+## 2026-12-22
+
+- The [native roadmap provider](architecture/native-provider.md) now runs the engine's own modules in QuickJS. This replaces the Swift copy of the rules.
+
 ## 2026-12-21
 
 - Added the [native roadmap provider](architecture/native-provider.md), a self-contained macOS binary with invented data, and the tests that compare it with the engine.

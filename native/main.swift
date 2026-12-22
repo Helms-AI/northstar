@@ -1,4 +1,10 @@
+// Reads one request from stdin, asks the embedded engine and writes one reply.
+
 import Foundation
+
+let maximumInputBytes = 65_536
+let unsupported: Int32 = 64
+let failed: Int32 = 70
 
 do {
     // One extra byte is enough to know that the input is too large.
@@ -8,8 +14,14 @@ do {
     {
         input.append(chunk)
     }
-    let provider = try Provider(identityJSON: embeddedIdentity, workspacesJSON: embeddedWorkspaces)
-    try FileHandle.standardOutput.write(contentsOf: provider.answer(input))
+    // Changed bytes mean the input was not valid UTF-8.
+    guard input.count <= maximumInputBytes, Data(String(decoding: input, as: UTF8.self).utf8) == input else { exit(unsupported) }
+    let reply = input.withUnsafeBytes { bytes in
+        northstar_answer(bytes.bindMemory(to: CChar.self).baseAddress, bytes.count)
+    }
+    guard let output = reply.output else { exit(failed) }
+    try FileHandle.standardOutput.write(contentsOf: Data(bytes: output, count: reply.length))
+    exit(reply.exit_code)
 } catch {
-    exit(64)
+    exit(failed)
 }
