@@ -1,4 +1,4 @@
-// The eight roadmap operations. Each one takes the saved roadmap in and returns a result, so nothing is stored here.
+// The nine roadmap operations. Each one takes the saved roadmap, or the files to import, and returns a result, so nothing is stored here.
 // The engine decides scores, order, cycles, protected steps and completion. The saved roadmap stays the source of every field.
 
 import { analyzeGraph, findCycles } from '../lib/core/dag.mts';
@@ -8,10 +8,11 @@ import {
   DEFAULT_AUTONOMY_MODE, EFFORTS, nextStepId, normalizeStep, SCHEMA_VERSION, type RoadmapRegistry, type RoadmapStep, type StepImpact,
 } from '../lib/core/types.mts';
 import {
-  Refusal, type Actor, type BriefInput, type ChangeSet, type FactsInput, type HarvestDossier, type Idea, type Issue, type Objective, type OperationName,
+  OPERATION_INPUTS, parseInput, Refusal, type Actor, type BriefInput, type ChangeSet, type FactsInput, type HarvestDossier, type Idea, type ImportInput, type Issue, type Objective, type OperationName,
   type Portfolio, type PortfolioInput, type ProjectInput, type RepositoryFacts, type Roadmap, type RoadmapOperations, type SteerInput, type Step,
   type StepChange, type SwarmBrief, type SyncInput, type SyncReceipt, type UpsertInput, type VerifyInput,
 } from './roadmap-contract.mts';
+import { readRoadmapFiles } from './roadmap-import.mts';
 
 /** The engine has four impact levels. Level 3 counts as Medium in its analysis, and replies keep the saved number. */
 const IMPACT_LEVELS: readonly StepImpact[] = ['Low', 'Medium', 'Medium', 'High', 'Transformative'];
@@ -81,6 +82,11 @@ function loadWorkspace({ repoPath, roadmap: saved }: ProjectInput, providerID: s
   const unsaved = roadmap.steps.filter(({ id, status }) => status === 'idea' && !known.has(id))
     .map(({ id, title, summary, tier }): Idea => ({ id, title, summary, tier, splitNeedsHuman: false, agentPositions: {} }));
   return { ...roadmap, objectives: score(roadmap), ideas: [...roadmap.ideas, ...unsaved], providerId: providerID, usedFallback: false };
+}
+
+function importRoadmap(files: ImportInput, providerID: string): Roadmap {
+  const roadmap: Roadmap = { ...readRoadmapFiles(files), providerId: providerID };
+  return loadWorkspace(parseInput(OPERATION_INPUTS.load_workspace, { repoPath: files.repoPath, roadmap }), providerID);
 }
 
 /** Asks the engine whether agents may change this step. */
@@ -270,6 +276,7 @@ function portfolioRollup({ projectPaths, roadmaps = [] }: PortfolioInput): Portf
 }
 
 export const OPERATIONS: { readonly [K in OperationName]: (input: RoadmapOperations[K]['input'], providerID: string) => RoadmapOperations[K]['result'] } = {
+  import_roadmap: importRoadmap,
   load_workspace: loadWorkspace,
   upsert_step: upsertStep,
   steer_idea: steerIdea,

@@ -2,8 +2,9 @@
 
 ## 2026-12-22
 
+- The [native roadmap provider](architecture/native-provider.md#import-northstar-files) moves to contract version 1.2.0, which adds `import_roadmap`. Long runs of blank lines no longer slow the registry parser.
 - The [native roadmap provider](architecture/native-provider.md#build-the-provider) takes its ID from the identity file instead of a fixed name.
-- Added a converter from Northstar files to the [native provider](architecture/native-provider.md#convert-northstar-files-into-a-roadmap)'s roadmap format.
+- Added a converter from Northstar files to the [native provider](architecture/native-provider.md#import-northstar-files)'s roadmap format.
 - `native/build.mts --sources` exports the [native roadmap provider](architecture/native-provider.md#build-it-inside-another-swift-package) for a host's own Swift package.
 - The [native roadmap provider](architecture/native-provider.md) now runs all eight roadmap operations on the roadmap that the host sends, up to 1 MB. This replaces the read-only version with invented data.
 - The [native roadmap provider](architecture/native-provider.md) now runs the engine's own modules in QuickJS. This replaces the Swift copy of the rules.

@@ -332,7 +332,8 @@ export function parseRegistryMarkdown(markdown: string): RoadmapRegistry {
   if (!markdown || typeof markdown !== 'string') {
     throw new Error('Roadmap-Registry.md content is empty');
   }
-  const jsonMatch = /```json\s*\n([\s\S]*?)```/i.exec(markdown);
+  // Only the rest of the fence line can be blank. Matching blank lines too is very slow on long runs of them.
+  const jsonMatch = /```json[^\S\n]*\n([\s\S]*?)```/i.exec(markdown);
   if (jsonMatch && jsonMatch[1]) {
     const parsed = JSON.parse(jsonMatch[1]) as RoadmapRegistryInput;
     const base = createEmptyRegistry(parsed.repo ?? 'owner/repo');
@@ -343,7 +344,7 @@ export function parseRegistryMarkdown(markdown: string): RoadmapRegistry {
       steps: (parsed.steps ?? []).map((s) => normalizeStep(s)),
     };
   }
-  const yamlMatch = /```ya?ml\s*\n([\s\S]*?)```/i.exec(markdown);
+  const yamlMatch = /```ya?ml[^\S\n]*\n([\s\S]*?)```/i.exec(markdown);
   if (yamlMatch && yamlMatch[1]) {
     return parseRegistryYaml(yamlMatch[1]);
   }

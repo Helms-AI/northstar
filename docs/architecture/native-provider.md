@@ -1,7 +1,7 @@
 ---
 type: Architecture
 title: Native Roadmap Provider
-description: How to build and test the self-contained, offline macOS provider that runs the eight roadmap operations.
+description: How to build and test the self-contained, offline macOS provider that runs the nine roadmap operations.
 status: draft
 tags: [architecture, spi, provider, quickjs, macos]
 generated:
@@ -12,7 +12,7 @@ stale_after: "2027-06-20T16:00:00Z"
 
 # Native Roadmap Provider
 
-`native/` builds one macOS binary that offers all eight operations of `@helms-ai/northstar-roadmap@1`, version 1.1.0. A host such as Workshop sends its saved roadmap in each request and stores what comes back. The binary opens no file, has no network and keeps nothing between requests. It is not part of the installed plugin.
+`native/` builds one macOS binary that offers all nine operations of `@helms-ai/northstar-roadmap@1`, version 1.2.0. A host such as Workshop sends its saved roadmap in each request and stores what comes back. The binary opens no file, has no network and keeps nothing between requests. It is not part of the installed plugin.
 
 ## Build the provider
 
@@ -32,9 +32,9 @@ The host's plugin owner supplies the identity file. Lifecycle replies repeat the
     {
       "id": "example-provider",
       "contract": "@helms-ai/northstar-roadmap@1",
-      "contractVersion": "1.1.0",
+      "contractVersion": "1.2.0",
       "operations": [
-        "load_workspace", "upsert_step", "steer_idea", "verify_ship",
+        "import_roadmap", "load_workspace", "upsert_step", "steer_idea", "verify_ship",
         "harvest_reality", "generate_swarm_brief", "validate_and_sync", "portfolio_rollup"
       ]
     }
@@ -91,7 +91,7 @@ A package build gives the same replies as `--out`, but not the same bytes.
 
 ## Requests and replies
 
-The process reads one JSON object, writes one reply and exits. Input and output can each hold at most 1,048,576 bytes.
+The process reads one JSON object, writes one reply and exits. Input and output can each hold at most 1,048,576 bytes. The limit covers the whole JSON message, after escaping.
 
 | Input | Reply |
 | :--- | :--- |
@@ -104,6 +104,7 @@ The process reads one JSON object, writes one reply and exits. Input and output 
 
 | Operation | Result |
 | :--- | :--- |
+| `import_roadmap` | A new roadmap from the text of [Northstar files](#import-northstar-files), with objective scores |
 | `load_workspace` | The saved roadmap in its saved order, with new objective scores |
 | `upsert_step`, `steer_idea`, `verify_ship` | A change set |
 | `harvest_reality` | Commits, pinned issues, steps to verify and differences from GitHub, all from the supplied facts |
@@ -140,11 +141,23 @@ An edit is refused only for a problem that it adds. Older faults in the roadmap 
 - The engine needs a commit, pull request or release as evidence before it ships a step. The contract has no field for one, so `verify_ship` does not ask for it.
 - The critical path covers remaining work, so it leaves out shipped steps.
 
-## Convert Northstar files into a roadmap
+## Import Northstar files
 
-`importRoadmap` in `native/roadmap-import.mts` turns the text of three files into the contract's roadmap. The provider binary does not include it yet, so it needs Node 24.
+`import_roadmap` turns the text of three files into a roadmap. The host reads the files, because the provider opens none. By default, they are on the `northstar-roadmap` branch.
 
-The host reads the files and passes in their text, the branch, the commit and the provider's ID. By default, they are on the `northstar-roadmap` branch: `.northstar/store.json`, `Roadmap-Registry.md` and `Trajectory.md`.
+Every field is required, and any other field is an error.
+
+| Request field | Value |
+| :--- | :--- |
+| `repoPath` | The project's path |
+| `repoSlug` | `owner/name`. The marker and the registry must name the same repository. |
+| `revision` | The number that the host gives the new roadmap, from 0 |
+| `branch`, `sha` | Where the host read the files. All three must come from this commit. |
+| `marker` | The text of `.northstar/store.json` |
+| `registry` | The text of `Roadmap-Registry.md` |
+| `trajectory` | The text of `Trajectory.md`, or empty text if there is none |
+
+The result has the same format as a `load_workspace` result. This is where its values come from:
 
 | Roadmap field | Source |
 | :--- | :--- |
@@ -161,7 +174,7 @@ The host reads the files and passes in their text, the branch, the commit and th
 
 **Keep the original files too.** The contract has no place for some fields, such as rationale, risk, tags and shipped evidence.
 
-The converter refuses files that name another repository.
+Files that cannot be read, name another repository or repeat an ID get `INVALID_PARAMS`.
 
 ## How the engine runs without Node
 
@@ -173,7 +186,8 @@ The binary holds the engine's own modules from `lib/core`. The build removes onl
 | `native/bridge.c` | Starts QuickJS with a 64 MiB memory limit and a 4 MiB stack, and loads the modules |
 | `native/roadmap-provider.mts` | Reads requests and envelopes, and applies the size limit |
 | `native/roadmap-contract.mts` | Holds the contract's types and checks every input |
-| `native/roadmap-operations.mts` | Runs the eight operations with the engine's rules |
+| `native/roadmap-operations.mts` | Runs the nine operations with the engine's rules |
+| `native/roadmap-import.mts` | Converts Northstar files into a roadmap |
 | `native/quickjs-host.mts` | Adds numeric sorting of objective IDs, which QuickJS lacks. It refuses any other text comparison |
 
 ## Update QuickJS

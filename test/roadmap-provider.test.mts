@@ -4,7 +4,7 @@ import type { ChangeSet, EditCommand, OperationName, Roadmap, RepositoryFacts, S
 import {
   handleProviderInput, MAX_PROVIDER_INPUT_BYTES, MAX_PROVIDER_OUTPUT_BYTES, type ProviderIdentity, type ProviderReply,
 } from '../native/roadmap-provider.mts';
-import { CONTRACT, FACTS, IDENTITY, makeRoadmap, makeStep, PROJECT, PROVIDER_ID, request, VALID_PARAMS, wrapRequest } from './roadmap-fixtures.mts';
+import { CONTRACT, CONTRACT_VERSION, FACTS, IDENTITY, makeRoadmap, makeStep, PROJECT, PROVIDER_ID, request, VALID_PARAMS, wrapRequest } from './roadmap-fixtures.mts';
 
 interface ReplyBody<TResult> {
   readonly spi: string;
@@ -28,7 +28,7 @@ function body<TResult>(reply: ProviderReply): ReplyBody<TResult> {
 function call<TResult>(op: OperationName, params: object): TResult {
   const answer = body<TResult>(send(request(op, params)));
   assert.equal(answer.ok, true, `${op}: ${JSON.stringify(answer.error)}`);
-  assert.deepEqual([answer.spi, answer.id, answer.provider, answer.contractVersion], ['0.2', 'request-1', PROVIDER_ID, '1.1.0']);
+  assert.deepEqual([answer.spi, answer.id, answer.provider, answer.contractVersion], ['0.2', 'request-1', PROVIDER_ID, CONTRACT_VERSION]);
   return answer.result as TResult;
 }
 
@@ -325,7 +325,7 @@ test('lifecycle probes echo the challenge and report the supplied identity', () 
     assert.equal(reply.exitCode, 0);
     assert.deepEqual(JSON.parse(reply.output), {
       ...probe, phase, ...IDENTITY, healthy: true,
-      operations: Object.keys(VALID_PARAMS).map((operation) => ({ contractID: CONTRACT, version: '1.1.0', operation })),
+      operations: Object.keys(VALID_PARAMS).map((operation) => ({ contractID: CONTRACT, version: CONTRACT_VERSION, operation })),
     });
   }
   for (const bad of [{ ...probe, phase: 'other' }, { ...probe, nonce: 'bad' }, { ...probe, artifactDigest: 'A'.repeat(64) }, { ...probe, extra: 1 }]) {

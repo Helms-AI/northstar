@@ -1,8 +1,11 @@
 // Invented roadmaps and requests for the native provider tests.
-import type { OperationName, RepositoryFacts, Roadmap, Step } from '../native/roadmap-contract.mts';
+import { serializeRegistryYaml } from '../lib/core/registry-codec.mts';
+import type { RoadmapRegistryInput } from '../lib/core/types.mts';
+import type { ImportInput, OperationName, RepositoryFacts, Roadmap, Step } from '../native/roadmap-contract.mts';
 import type { ProviderIdentity } from '../native/roadmap-provider.mts';
 
 export const CONTRACT = '@helms-ai/northstar-roadmap@1';
+export const CONTRACT_VERSION = '1.2.0';
 export const PROVIDER_ID = 'invented-provider';
 export const PROJECT = '/invented/bakery';
 
@@ -33,6 +36,23 @@ export function makeRoadmap(changes: Partial<Roadmap> = {}): Roadmap {
   };
 }
 
+export const registryPage = (registry: RoadmapRegistryInput): string => `# Roadmap Registry\n\n\`\`\`yaml\n${serializeRegistryYaml(registry)}\`\`\`\n`;
+
+export const REGISTRY: RoadmapRegistryInput = {
+  repo: 'invented/bakery', last_run_at: '2026-01-02T03:04:05Z', north_stars: [{ id: 'NS-9', title: 'Old name' }],
+  steps: [
+    { id: 'rm-001', title: 'Light the oven: early', summary: 'Heat', tier: 'critical', status: 'shipped', horizon: 'now', north_stars: ['NS-1'], effort: 'XS', impact: 'Transformative', exit_criteria: ['Hot'], shipped_evidence: ['abc'], github: { issue: 4 } },
+    { id: 'rm-002', title: 'Bake', status: 'blocked', horizon: 'next', depends_on: ['rm-001'], north_stars: ['NS-1', 'NS-2'], effort: 'L', impact: 'High', human_pin: true },
+    { id: 'rm-003', title: 'Drone', summary: 'Fly it', tier: 'moonshot', status: 'idea', horizon: 'someday', github: { discussion: 7 }, consensus: { verdict: 'split-needs-human', claude: 'Wait', codex: 'Yes' } },
+    { id: 'rm-004', title: 'Cafe', tier: 'maybe-later', status: 'proposed', consensus: { verdict: 'split-needs-human', claude: 'No' } },
+  ],
+};
+
+export const FILES: ImportInput = {
+  repoPath: PROJECT, repoSlug: 'invented/bakery', revision: 1, branch: 'northstar-roadmap', sha: 'a1b2c3', marker: '{"schema":1,"repo":"invented/bakery"}',
+  registry: registryPage(REGISTRY), trajectory: '## Ultimate Vision\n\nBake good bread\n\n- **NS-1 — Fresh:** Sell out by noon.\n',
+};
+
 const base = { repoPath: PROJECT, roadmap: makeRoadmap() };
 
 export const VALID_PARAMS = {
@@ -43,13 +63,14 @@ export const VALID_PARAMS = {
   harvest_reality: { ...base, facts: FACTS },
   generate_swarm_brief: { ...base, focusTopic: 'crust', horizon: 'now', facts: FACTS, context: 'The oven runs cold.' },
   validate_and_sync: { ...base, dryRun: true },
+  import_roadmap: FILES,
   portfolio_rollup: { projectPaths: [PROJECT, '/invented/new-shop'], roadmaps: [base.roadmap] },
 } as const satisfies Record<OperationName, object>;
 
 export const IDENTITY: ProviderIdentity = {
   pluginID: 'example.roadmap',
   version: '9.8.7',
-  offers: [{ id: PROVIDER_ID, contract: CONTRACT, contractVersion: '1.1.0', operations: Object.keys(VALID_PARAMS) }],
+  offers: [{ id: PROVIDER_ID, contract: CONTRACT, contractVersion: CONTRACT_VERSION, operations: Object.keys(VALID_PARAMS) }],
 };
 
 export interface DirectRequest {
@@ -74,6 +95,6 @@ export function wrapRequest(op: string, params: unknown, id?: string): WorkerReq
   const { contract: _contract, ...inner } = request(op, params, id);
   return {
     schema: 'workshop-worker@1', id: '0F0E0D0C-1111-4222-8333-444455556666',
-    operation: { contract: CONTRACT, version: '1.1.0', name: op }, text: JSON.stringify(inner),
+    operation: { contract: CONTRACT, version: CONTRACT_VERSION, name: op }, text: JSON.stringify(inner),
   };
 }

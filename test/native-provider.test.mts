@@ -12,7 +12,7 @@ import { buildEngineBinary, buildNativeProvider, cText, exportSources, nativeToo
 import type { Roadmap, Step } from '../native/roadmap-contract.mts';
 import { handleProviderInput, MAX_PROVIDER_INPUT_BYTES } from '../native/roadmap-provider.mts';
 import { HORIZONS, STATUSES, TIERS } from '../lib/core/types.mts';
-import { FACTS, IDENTITY, makeRoadmap, makeStep, PROJECT, PROVIDER_ID, request, VALID_PARAMS, wrapRequest } from './roadmap-fixtures.mts';
+import { FACTS, FILES, IDENTITY, makeRoadmap, makeStep, PROJECT, PROVIDER_ID, registryPage, request, VALID_PARAMS, wrapRequest } from './roadmap-fixtures.mts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 /** Optional path to the host's own sandbox profile. Host configuration stays out of this repository. */
@@ -115,6 +115,7 @@ const REQUESTS: readonly unknown[] = [
   request('generate_swarm_brief', { ...VALID_PARAMS.generate_swarm_brief, context: 'é'.repeat(HALF / 2) }), { ...DIRECT, id: '"'.repeat(HALF - 9_000) },
   { ...DIRECT, schema: null }, { schema: 'unknown' }, { ...WORKER, text: 'bad' }, { ...WORKER, id: 'bad' }, { ...WORKER, extra: true },
   ...[{ name: 'upsert_step' }, { version: '1.0.0' }, { contract: 'other@1' }, { extra: true }].map((change) => ({ ...WORKER, operation: { ...WORKER.operation, ...change } })),
+  request('import_roadmap', { ...FILES, registry: 'none' }), request('import_roadmap', { ...FILES, repoSlug: 'invented/cafe' }), request('import_roadmap', { ...FILES, trajectory: `## Non-Goals\n- a${' '.repeat(HALF)}b` }),
   PROBE, { ...PROBE, phase: 'health' }, { ...PROBE, phase: 'other' }, { ...PROBE, extra: 1 },
 ];
 
@@ -175,7 +176,8 @@ test('every operation handles a roadmap near the size limit within the time limi
   await forEachInput(Object.entries(VALID_PARAMS), async ([op, params]) => {
     const change = op === 'verify_ship' ? { command: { stepID: 'rm-400', verifiedCriteriaIndices: [0, 1], markShipped: true } }
       : op === 'steer_idea' ? { ideaID: 'rm-400', roadmap: { ...roadmap, steps: roadmap.steps.map((step) => (step.id === 'rm-400' ? { ...step, status: 'idea' } : step)) } } : {};
-    const large = op === 'portfolio_rollup' ? { ...params, roadmaps: [roadmap] } : { ...params, roadmap, ...change };
+    const large = op === 'import_roadmap' ? { ...params, registry: registryPage({ repo: FILES.repoSlug, steps: roadmap.steps.slice(0, 480).map(({ id, title, summary, dependsOn }) => ({ id, title, summary, depends_on: [...dependsOn] })) }) }
+      : op === 'portfolio_rollup' ? { ...params, roadmaps: [roadmap] } : { ...params, roadmap, ...change };
     const input = JSON.stringify(request(op, large));
     assert.ok(input.length > 0.85 * MAX_PROVIDER_INPUT_BYTES && input.length < MAX_PROVIDER_INPUT_BYTES, `${input.length}`);
     const started = performance.now();
@@ -239,6 +241,7 @@ function randomRequests(count: number): readonly string[] {
       harvest_reality: { ...project, ...facts },
       generate_swarm_brief: { ...project, ...facts, focusTopic: 'crust', horizon: pick(HORIZONS) },
       validate_and_sync: { ...project, ...facts, dryRun: true },
+      import_roadmap: { ...FILES, registry: registryPage({ repo: FILES.repoSlug, steps: project.roadmap.steps.map(({ id, title, tier, status, horizon, humanPin, dependsOn }) => ({ id, title, tier, status, horizon, human_pin: humanPin, depends_on: [...dependsOn] })) }) },
       portfolio_rollup: { projectPaths: [PROJECT], roadmaps: [project.roadmap] },
     }[op];
     return JSON.stringify(request(op, params));

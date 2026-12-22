@@ -1,10 +1,10 @@
-// The types of @helms-ai/northstar-roadmap@1 version 1.1.0, and the checks for its inputs.
+// The types of @helms-ai/northstar-roadmap@1 version 1.2.0, and the checks for its inputs.
 // Every object is closed: an unknown field is an error.
 
 import { HORIZONS, STATUSES, TIERS, type NorthStarScorecardRow, type StepHorizon, type StepStatus, type StepTier } from '../lib/core/types.mts';
 
 export const ROADMAP_CONTRACT = '@helms-ai/northstar-roadmap@1' as const;
-export const ROADMAP_CONTRACT_VERSION = '1.1.0' as const;
+export const ROADMAP_CONTRACT_VERSION = '1.2.0' as const;
 
 export type Actor = 'human' | 'agent';
 export type SteerAction = 'promote' | 'defer' | 'park';
@@ -101,6 +101,22 @@ export interface RepositoryFacts {
 export interface ProjectInput {
   readonly repoPath: string;
   readonly roadmap?: Roadmap | undefined;
+}
+
+/** The text of a repository's Northstar files, which the host reads from one commit. */
+export interface ImportInput {
+  readonly repoPath: string;
+  readonly repoSlug: string;
+  /** The revision number that the host gives the imported roadmap. */
+  readonly revision: number;
+  readonly branch: string;
+  readonly sha: string;
+  /** .northstar/store.json */
+  readonly marker: string;
+  /** Roadmap-Registry.md */
+  readonly registry: string;
+  /** Trajectory.md, or empty text when the repository has none. */
+  readonly trajectory: string;
 }
 
 export interface FactsInput extends ProjectInput {
@@ -204,6 +220,7 @@ export interface Portfolio {
 }
 
 export interface RoadmapOperations {
+  readonly import_roadmap: { readonly input: ImportInput; readonly result: Roadmap };
   readonly load_workspace: { readonly input: ProjectInput; readonly result: Roadmap };
   readonly upsert_step: { readonly input: UpsertInput; readonly result: ChangeSet };
   readonly steer_idea: { readonly input: SteerInput; readonly result: ChangeSet };
@@ -328,6 +345,7 @@ const project = { repoPath: name };
 const actor = oneOf<Actor>(['human', 'agent']);
 
 export const OPERATION_INPUTS: { readonly [K in OperationName]: Rule<RoadmapOperations[K]['input']> } = {
+  import_roadmap: object<ImportInput>({ ...project, repoSlug: name, revision: count, branch: name, sha: name, marker: text, registry: text, trajectory: text }, {}),
   load_workspace: object<ProjectInput>(project, { roadmap }),
   upsert_step: object<UpsertInput>({ ...project, command: object<EditCommand>(plan, { id: name, ...links }) }, { roadmap, actor }),
   steer_idea: object<SteerInput>({ ...project, ideaID: name, action: oneOf(['promote', 'defer', 'park']) }, { roadmap, actor }),
