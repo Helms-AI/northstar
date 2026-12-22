@@ -24,7 +24,7 @@ export function makeRoadmap(changes: Partial<Roadmap> = {}): Roadmap {
     steps: [
       makeStep('rm-103', { dependsOn: ['rm-102'], horizon: 'next', status: 'in-progress', objectiveIDs: ['Fresh bread', 'NS-2'], impact: 3 }),
       makeStep('rm-101', { status: 'shipped', verifiedCriteriaIndices: [0, 1], issueNumber: 11 }),
-      makeStep('rm-102', { dependsOn: ['rm-101'], humanPin: true, assignedWorktree: '/w/2', correlatedThreadID: null }),
+      makeStep('rm-102', { dependsOn: ['rm-101'], humanPin: true, assignedWorktree: '/w/2', correlatedThreadID: '' }),
       makeStep('rm-104', { status: 'idea', tier: 'moonshot', horizon: 'someday', objectiveIDs: [] }),
     ],
     ideas: [{ id: 'rm-104', title: 'Bread by drone', summary: 'Fly it', tier: 'moonshot', splitNeedsHuman: true, agentPositions: { claude: 'Wait' }, discussionNumber: 9 }],

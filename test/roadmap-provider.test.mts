@@ -72,6 +72,10 @@ test('missing, extra and wrong-type parameters are refused, and the message name
   for (const change of [{ tier: 'urgent' }, { impact: 0 }, { impact: 6 }, { effort: 2.5 }, { humanPin: 1 }, { title: '' }, { dependsOn: [''] }, { other: 1 }]) {
     refuse('upsert_step', { ...project([step]), command: { ...commandFor(step), ...change } }, 'INVALID_PARAMS');
   }
+  refuse('upsert_step', { ...project([step]), command: { ...commandFor(step), assignedWorktree: null } }, 'INVALID_PARAMS');
+  for (const link of ['issueNumber', 'assignedWorktree', 'correlatedThreadID']) refuse('load_workspace', project([{ ...step, [link]: null }]), 'INVALID_PARAMS');
+  const { roadmap } = project();
+  refuse('load_workspace', project(undefined, { ideas: roadmap.ideas.map((idea) => Object.assign({ ...idea }, { discussionNumber: null })) }), 'INVALID_PARAMS');
   const wrong = body(send(request('upsert_step', { ...project([step]), command: { ...commandFor(step), tier: 'urgent' } })));
   assert.match(wrong.error?.message ?? '', /command\.tier/);
   const nested = JSON.stringify(request('load_workspace', project())).replace('"vision":', '"__proto__":{},"vision":');
@@ -182,7 +186,8 @@ test('upsert_step returns only the changed fields, including cleared and empty o
   const step = makeStep('rm-101', { assignedWorktree: '/w/1', issueNumber: 4, verifiedCriteriaIndices: [0, 1] });
   assert.deepEqual(upsert([step], commandFor(step)), { baseRevision: 3, addedSteps: [], changedSteps: [] });
   assert.deepEqual(changesOf(upsert([step], commandFor(step, { summary: '', objectiveIDs: [], impact: 3 }))), [{ id: 'rm-101', summary: '', objectiveIDs: [], impact: 3 }]);
-  assert.deepEqual(changesOf(upsert([step], commandFor(step, { assignedWorktree: undefined }))), [{ id: 'rm-101', assignedWorktree: null }]);
+  assert.deepEqual(changesOf(upsert([step], commandFor(step, { assignedWorktree: undefined }))), [{ id: 'rm-101', assignedWorktree: '' }]);
+  assert.deepEqual(changesOf(upsert([makeStep('rm-101')], commandFor(step, { assignedWorktree: '', correlatedThreadID: '' }))), [], 'an absent link and an empty one are the same');
   assert.deepEqual(changesOf(upsert([step], commandFor(step, { exitCriteria: ['Tasted'] }))), [{ id: 'rm-101', exitCriteria: ['Tasted'], verifiedCriteriaIndices: [0] }]);
 });
 

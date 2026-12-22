@@ -115,14 +115,16 @@ function refuseNewProblems(roadmap: Roadmap, before: Step | undefined, after: St
   if (cycle) throw new Refusal('DAG_CYCLE', `This would create a dependency cycle: ${cycle.join(' -> ')}.`);
 }
 
+/** No operation changes an issue number. */
 const CHANGEABLE = [
   'title', 'summary', 'tier', 'horizon', 'status', 'objectiveIDs', 'dependsOn', 'exitCriteria', 'verifiedCriteriaIndices',
-  'humanPin', 'impact', 'effort', 'issueNumber', 'assignedWorktree', 'correlatedThreadID',
+  'humanPin', 'impact', 'effort', 'assignedWorktree', 'correlatedThreadID',
 ] as const satisfies readonly (keyof Step)[];
 
 function changeStep({ revision }: Roadmap, before: Step, after: Step): ChangeSet {
-  const changed = CHANGEABLE.filter((key) => JSON.stringify(before[key] ?? null) !== JSON.stringify(after[key] ?? null));
-  const fields: Partial<Step> = Object.fromEntries(changed.map((key) => [key, after[key] ?? null]));
+  // Only a link can be absent, and that means the same as an empty one.
+  const changed = CHANGEABLE.filter((key) => JSON.stringify(before[key] ?? '') !== JSON.stringify(after[key] ?? ''));
+  const fields: Partial<Step> = Object.fromEntries(changed.map((key) => [key, after[key] ?? '']));
   const change: StepChange = { ...fields, id: after.id };
   return { baseRevision: revision, addedSteps: [], changedSteps: changed.length > 0 ? [change] : [] };
 }

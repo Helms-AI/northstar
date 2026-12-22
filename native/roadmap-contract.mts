@@ -45,15 +45,16 @@ export interface StepPlan {
   readonly effort: number;
 }
 
+/** An empty link, or none, means that the step has no link. */
 export interface StepLinks {
-  readonly assignedWorktree?: string | null | undefined;
-  readonly correlatedThreadID?: string | null | undefined;
+  readonly assignedWorktree?: string | undefined;
+  readonly correlatedThreadID?: string | undefined;
 }
 
 export interface Step extends StepPlan, StepLinks {
   readonly id: string;
   readonly verifiedCriteriaIndices: readonly number[];
-  readonly issueNumber?: number | null | undefined;
+  readonly issueNumber?: number | undefined;
 }
 
 export interface Idea {
@@ -63,7 +64,7 @@ export interface Idea {
   readonly tier: StepTier;
   readonly splitNeedsHuman: boolean;
   readonly agentPositions: Readonly<Record<string, string>>;
-  readonly discussionNumber?: number | null | undefined;
+  readonly discussionNumber?: number | undefined;
 }
 
 /** What the host sends from its saved roadmap. The host keeps the fields that are missing here. */
@@ -149,7 +150,7 @@ export interface PortfolioInput {
   readonly roadmaps?: readonly Roadmap[] | undefined;
 }
 
-/** The step's ID and only the fields that changed. Null clears a link. */
+/** The step's ID and only the fields that changed. An empty string clears a link. */
 export type StepChange = Pick<Step, 'id'> & Partial<Omit<Step, 'id'>>;
 
 /** The host applies this only while baseRevision is still its saved revision. */
@@ -254,7 +255,6 @@ const name = rule<string>('text that is not empty', (value) => typeof value === 
 const flag = rule<boolean>('true or false', (value) => typeof value === 'boolean');
 const count = rule<number>('a whole number from 0', (value) => integer(value, 0));
 const score = rule<number>('a whole number from 1 to 5', (value) => integer(value, 1, 5));
-const nullable = <T,>(inner: Rule<T>): Rule<T | null> => ({ problem: (value, path) => (value === null ? null : inner.problem(value, path)) });
 const oneOf = <T extends string>(values: readonly T[]): Rule<T> => rule<T>(`one of: ${values.join(', ')}`, (value) => values.some((item) => item === value));
 
 function list<T>(item: Rule<T>): Rule<readonly T[]> {
@@ -305,7 +305,7 @@ const plan = {
   title: name, summary: text, tier, horizon, status: oneOf(STATUSES), objectiveIDs: list(name), dependsOn: list(name),
   exitCriteria: list(text), humanPin: flag, impact: score, effort: score,
 };
-const links = { assignedWorktree: nullable(text), correlatedThreadID: nullable(text) };
+const links = { assignedWorktree: text, correlatedThreadID: text };
 
 const roadmap = object<Roadmap>({
   revision: count, repoSlug: text, repoPath: name, initialized: flag,
@@ -315,8 +315,8 @@ const roadmap = object<Roadmap>({
   objectives: list(object<Objective>({
     id: name, title: text, total: count, shipped: count, inProgress: count, ready: count, blocked: count, percent: count, health: text,
   }, {})),
-  steps: list(object<Step>({ id: name, ...plan, verifiedCriteriaIndices: list(count) }, { issueNumber: nullable(count), ...links })),
-  ideas: list(object<Idea>({ id: name, title: name, summary: text, tier, splitNeedsHuman: flag, agentPositions: textMap }, { discussionNumber: nullable(count) })),
+  steps: list(object<Step>({ id: name, ...plan, verifiedCriteriaIndices: list(count) }, { issueNumber: count, ...links })),
+  ideas: list(object<Idea>({ id: name, title: name, summary: text, tier, splitNeedsHuman: flag, agentPositions: textMap }, { discussionNumber: count })),
   providerId: name, usedFallback: flag,
 }, {});
 

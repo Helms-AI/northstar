@@ -175,7 +175,7 @@ function randomRequests(count: number): readonly string[] {
     const randomStep = (id: string): Step => makeStep(id, {
       title: next(20) === 0 ? ' ' : `Step ${id}`, tier: pick(TIERS), status: pick(STATUSES), horizon: pick(HORIZONS), effort: 1 + next(5), impact: 1 + next(5),
       dependsOn: [...some(next(8) === 0 ? ids : ids.slice(0, ids.indexOf(id)), 3), ...(next(10) === 0 ? ['rm-999'] : [])],
-      objectiveIDs: some(goals, 2), exitCriteria: some(['one', 'two'], 2), verifiedCriteriaIndices: some([0, 1], 2), humanPin: next(4) === 0, issueNumber: next(2) ? next(4) : null,
+      objectiveIDs: some(goals, 2), exitCriteria: some(['one', 'two'], 2), verifiedCriteriaIndices: some([0, 1], 2), humanPin: next(4) === 0, ...(next(2) ? { issueNumber: next(4) } : {}), assignedWorktree: pick(['', '/w/1']),
     });
     const { verifiedCriteriaIndices: _verified, issueNumber: _issue, id, ...plan } = randomStep(pick(ids));
     const project = { repoPath: PROJECT, roadmap: makeRoadmap({ steps: order.map(randomStep), ideas: [] }) };

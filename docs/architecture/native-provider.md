@@ -66,7 +66,7 @@ The process reads one JSON object, writes one reply and exits. Input and output 
 | `validate_and_sync` | The engine's checks and critical path. It never syncs, so `syncedSurfaces` is always empty |
 | `portfolio_rollup` | Step counts for each requested project |
 
-A change set holds `baseRevision`, the added steps, and the changed steps. A changed step has its ID and only the fields that changed. Null clears a link. The host applies a change set only while `baseRevision` is still its saved revision.
+A change set holds `baseRevision`, the added steps, and the changed steps. A changed step has its ID and only the fields that changed. An empty string clears a link. The host applies a change set only while `baseRevision` is still its saved revision.
 
 ### Who can edit
 
