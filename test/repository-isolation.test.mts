@@ -10,6 +10,7 @@ import { handleRpc } from '../lib/runtime/mcp-server.mts';
 import { collectNorthstarContext } from '../lib/runtime/spi-provider.mts';
 import { workspacePath, workspaceRepo } from '../lib/runtime/workspace.mts';
 import { useSyntheticWorkspace } from './synthetic-workspace.mts';
+import { replaceEnv } from './test-env.mts';
 
 useSyntheticWorkspace();
 
@@ -55,12 +56,10 @@ test('path traversal, symlinks and nested repositories fail closed', () => {
 });
 
 test('literal branch and Wiki URLs pass preflight without creating remotes and reject fetch or push rewrites', (t) => {
-  const previous = process.env;
-  process.env = {
-    PATH: previous.PATH, HOME: process.cwd(), GIT_CONFIG_NOSYSTEM: '1',
+  replaceEnv(t, {
+    PATH: process.env.PATH, HOME: process.cwd(), GIT_CONFIG_NOSYSTEM: '1',
     GIT_ALLOW_PROTOCOL: 'file', LC_ALL: 'C',
-  };
-  t.after(() => { process.env = previous; });
+  });
   const git = (...args: string[]): string => execFileSync('git', args, { encoding: 'utf8' });
   // SSH origin keeps the checkout check independent of rewrites targeting HTTPS storage.
   git('remote', 'set-url', 'origin', 'git@github.com:acme/widget.git');
