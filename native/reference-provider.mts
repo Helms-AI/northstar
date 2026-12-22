@@ -10,6 +10,7 @@ export const ROADMAP_CONTRACT = '@helms-ai/northstar-roadmap@1' as const;
 export const ROADMAP_CONTRACT_VERSION = '1.0.0' as const;
 export const ROADMAP_PROVIDER_ID = 'northstar-engine' as const;
 export const MAX_PROVIDER_INPUT_BYTES = 65_536;
+export const MAX_PROVIDER_OUTPUT_BYTES = 65_536;
 
 /** The contract scores impact from 1 to 5. The engine has four levels, so 3 is unused. */
 export const IMPACT_SCORE: Readonly<Record<StepImpact, number>> = { Low: 1, Medium: 2, High: 4, Transformative: 5 };
@@ -257,14 +258,20 @@ function answerLifecycle(request: JsonObject, identity: ProviderIdentity): Provi
   return accept({ ...request, pluginID, version, offers, operations, healthy: true });
 }
 
-export function handleProviderInput(input: string, identity: ProviderIdentity): ProviderReply {
-  if (utf8Length(input) > MAX_PROVIDER_INPUT_BYTES) return REJECTED;
-  const request = parseObject(input);
-  if (!request) return REJECTED;
+function route(request: JsonObject, identity: ProviderIdentity): ProviderReply {
   switch (request['schema']) {
     case 'workshop-worker@1': return answerWorker(request);
     case 'workshop-lifecycle-probe@1': return answerLifecycle(request, identity);
     case undefined: return answerDirect(request);
     default: return REJECTED;
   }
+}
+
+export function handleProviderInput(input: string, identity: ProviderIdentity): ProviderReply {
+  if (utf8Length(input) > MAX_PROVIDER_INPUT_BYTES) return REJECTED;
+  const request = parseObject(input);
+  if (!request) return REJECTED;
+  // Replies repeat the request ID, so a long ID can make the reply too large.
+  const reply = route(request, identity);
+  return utf8Length(reply.output) > MAX_PROVIDER_OUTPUT_BYTES ? REJECTED : reply;
 }

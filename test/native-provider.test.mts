@@ -19,9 +19,8 @@ const IDENTITY: ProviderIdentity = {
   version: '9.8.7',
   offers: [{ id: 'northstar-engine', contract: CONTRACT, contractVersion: '1.0.0', operations: ['load_workspace'] }],
 };
-const PROFILE = `(version 1)(deny default)
-(allow process-exec file-read* file-map-executable (literal (param "WORKER")))
-(allow file-read-data (literal "/"))`;
+/** Optional path to the host's own sandbox profile. Host configuration stays out of this repository. */
+const HOST_PROFILE = process.env['NORTHSTAR_HOST_PROFILE'];
 const skip = nativeToolchainProblem() ?? false;
 
 let temp = '';
@@ -54,10 +53,11 @@ interface NativeReply {
   readonly stderr: string;
 }
 
-/** The host's limits: no writes, 32 open files, 2 seconds of CPU, 3 seconds in total, and only its own file readable. */
-function run(input: string | Buffer): NativeReply {
-  const script = 'ulimit -c 0 && ulimit -f 0 && ulimit -n 32 && ulimit -t 2 || exit 125; exec /usr/bin/env -i LC_ALL=C /usr/bin/sandbox-exec -D WORKER="$1" -p "$2" "$1"';
-  const { status, stdout, stderr } = spawnSync('/bin/sh', ['-c', script, 'worker', provider, PROFILE], { input, cwd: '/', timeout: 3000, encoding: 'utf8' });
+/** Applies the documented limits: 2 seconds of CPU, 3 seconds in total, 32 open files and no file writes. */
+function run(input: string | Buffer, profile?: string): NativeReply {
+  const command = [...(profile ? ['/usr/bin/sandbox-exec', '-f', profile, '-D', `WORKER=${provider}`] : []), provider];
+  const { status, stdout, stderr } = spawnSync('/bin/sh', ['-c', 'ulimit -t 2; ulimit -n 32; ulimit -f 0; exec "$@"', 'sh', ...command],
+    { input, cwd: '/', env: { LC_ALL: 'C' }, timeout: 3000, encoding: 'utf8' });
   return { status, stdout, stderr };
 }
 
@@ -76,6 +76,7 @@ const REQUESTS: readonly unknown[] = [
   { ...DIRECT, contract: 'wrong' }, { ...DIRECT, spi: '0.1' }, { ...DIRECT, id: '' }, { ...DIRECT, id: 7 }, { ...DIRECT, params: null },
   { ...DIRECT, params: { repoPath: '/fixture/other' } }, { ...DIRECT, params: { repoPath: 5 } }, INHERITED, {}, [], null, 'text', 5,
   { ...DIRECT, schema: null }, { schema: 'unknown' },
+  { ...DIRECT, id: 'é'.repeat(32_000) }, wrap({ ...DIRECT, id: '"'.repeat(15_900) }), { ...DIRECT, id: 'x'.repeat(60_000) },
   WORKER, wrap(INHERITED), wrap({ ...DIRECT, params: { repoPath: '/fixture/beta' } }), wrap({ ...DIRECT, contract: null }),
   wrap({ ...DIRECT, op: 'upsert_step' }), wrap({ ...DIRECT, params: {} }), wrap([]), { ...WORKER, text: 'bad' }, { ...WORKER, text: 5 },
   { ...WORKER, id: 'bad' }, { ...WORKER, extra: true }, { ...WORKER, schema: 'workshop-worker@2' },
@@ -89,15 +90,20 @@ function decode(output: string): unknown {
   return typeof value.text === 'string' ? { ...value, text: JSON.parse(value.text) as unknown } : value;
 }
 
-test('the sandboxed binary answers every request like the engine reference', { skip }, () => {
+function checkRequests(profile?: string): void {
   for (const request of REQUESTS) {
     const input = JSON.stringify(request);
     const expected = handleProviderInput(input, IDENTITY);
-    const actual = run(input);
+    const actual = run(input, profile);
     assert.deepEqual([actual.status, actual.stderr], [expected.exitCode, ''], input);
     assert.deepEqual(decode(actual.stdout), decode(expected.output), input);
   }
-});
+}
+
+test('the binary answers every request like the engine reference', { skip }, () => checkRequests());
+
+test('the binary gives the same answers in the host sandbox', { skip: skip || (HOST_PROFILE ? false : 'Set NORTHSTAR_HOST_PROFILE to the host profile.') },
+  () => checkRequests(HOST_PROFILE));
 
 test('size limits, broken input and hostile input are rejected cleanly within the limits', { skip }, () => {
   const pad = (size: number): string => JSON.stringify(DIRECT).padEnd(size, ' ');

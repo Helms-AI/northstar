@@ -84,12 +84,17 @@ test('malformed or foreign direct requests exit 64 with no output', () => {
 
 test('input size is measured in UTF-8 bytes', () => {
   const fill = (size: number): string => {
-    const empty = JSON.stringify({ ...DIRECT, id: '' });
-    const room = size - empty.length;
-    return JSON.stringify({ ...DIRECT, id: 'é'.repeat(Math.floor(room / 2)) + 'x'.repeat(room % 2) });
+    const params = { ...DIRECT.params, note: '' };
+    const room = size - JSON.stringify({ ...DIRECT, params }).length;
+    return JSON.stringify({ ...DIRECT, params: { ...params, note: 'é'.repeat(Math.floor(room / 2)) + 'x'.repeat(room % 2) } });
   };
   assert.equal(handleProviderInput(fill(MAX_PROVIDER_INPUT_BYTES), IDENTITY).exitCode, 0);
   assert.deepEqual(handleProviderInput(fill(MAX_PROVIDER_INPUT_BYTES + 1), IDENTITY), REJECTED);
+});
+
+test('a reply that would exceed the output limit is rejected', () => {
+  for (const reply of [send({ ...DIRECT, id: 'é'.repeat(32_000) }), wrap({ ...DIRECT, id: '"'.repeat(15_900) })]) assert.deepEqual(reply, REJECTED);
+  assert.equal(send({ ...DIRECT, id: 'x'.repeat(60_000) }).exitCode, 0);
 });
 
 test('worker envelopes keep their identity and may omit the inner contract', () => {

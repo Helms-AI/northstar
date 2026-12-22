@@ -6,6 +6,7 @@ let roadmapContract = "@helms-ai/northstar-roadmap@1"
 let roadmapContractVersion = "1.0.0"
 let roadmapProviderID = "northstar-engine"
 let maximumInputBytes = 65_536
+let maximumOutputBytes = 65_536
 private let loadOperation = "load_workspace"
 private let deniedOperations: Set<String> = [
     "upsert_step", "steer_idea", "verify_ship", "harvest_reality", "generate_swarm_brief", "validate_and_sync", "portfolio_rollup",
@@ -117,7 +118,13 @@ struct Provider {
 
     func answer(_ input: Data) throws -> Data {
         guard input.count <= maximumInputBytes else { throw Rejected() }
-        let request = try parse(input)
+        // Replies repeat the request ID, so a long ID can make the reply too large.
+        let reply = try route(parse(input))
+        guard reply.count <= maximumOutputBytes else { throw Rejected() }
+        return reply
+    }
+
+    private func route(_ request: [String: JSON]) throws -> Data {
         guard let schema = request["schema"] else { return try answerDirect(request, inherited: nil) }
         switch schema.string {
         case "workshop-worker@1": return try answerWorker(request)

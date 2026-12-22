@@ -39,11 +39,11 @@ The host's plugin owner supplies the identity file. Lifecycle replies repeat the
 }
 ```
 
-The same source, identity file and Swift version give the same bytes from any folder. The output is a universal, ad hoc signed binary for macOS 14 or later.
+The same source, identity file and toolchain give the same bytes from any folder. The toolchain includes the macOS SDK, which the build does not check. The tested pair is Swift 6.4.2 with macOS SDK 27.2 (26B118). The output is a universal, ad hoc signed binary for macOS 14 or later.
 
 ## Requests and replies
 
-The process reads one JSON object of at most 65,536 bytes, writes one reply and exits.
+The process reads one JSON object, writes one reply and exits. Input and output can each hold at most 65,536 bytes.
 
 | Input | Reply |
 | :--- | :--- |
@@ -57,7 +57,7 @@ The contract scores impact from 1 to 5, but the engine has four levels. Low is 1
 
 ## Why the rules exist twice
 
-The host sandbox lets the binary read only itself. It stops Apple's JavaScriptCore, so the engine's TypeScript cannot run there. `native/Engine.swift` therefore repeats the rules for merging proposals, protecting pins, validating, ordering and scoring.
+The provider must run without a JavaScript engine, so it cannot use the engine's TypeScript directly. `native/Engine.swift` therefore repeats the rules for merging proposals, protecting pins, validating, ordering and scoring.
 
 `lib/core` stays the source of truth. `native/reference-provider.mts` answers the same requests with the real engine rules. Tests compare both versions on every request type and on 2,000 generated roadmaps.
 
@@ -69,4 +69,6 @@ The Swift rules cover only `update`, `defer` and `promote` proposals for existin
 node --test test/roadmap-provider.test.mts test/native-provider.test.mts
 ```
 
-The native tests run the binary in a sandbox with a 2-second CPU limit and a 3-second total limit. They are skipped, with a reason, without macOS and the pinned Swift version. CI runs on Linux, so run them on a Mac before you change `native/` or the matching rules in `lib/core`.
+The native tests allow 2 seconds of CPU and 3 seconds in total. To repeat them in the host's sandbox, set `NORTHSTAR_HOST_PROFILE` to a profile file that defines `WORKER`. Keep that file outside this repository.
+
+Native tests are skipped, with a reason, without macOS and the pinned Swift version. CI runs on Linux, so run them on a Mac before you change `native/` or the matching rules in `lib/core`.
