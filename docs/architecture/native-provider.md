@@ -6,8 +6,8 @@ status: draft
 tags: [architecture, spi, provider, quickjs, macos]
 generated:
   by: northstar/0.5.7
-  at: "2026-12-22T15:00:00Z"
-stale_after: "2027-06-20T15:00:00Z"
+  at: "2026-12-22T16:00:00Z"
+stale_after: "2027-06-20T16:00:00Z"
 ---
 
 # Native Roadmap Provider
@@ -43,6 +43,51 @@ The host's plugin owner supplies the identity file. Lifecycle replies repeat the
 ```
 
 The same source, identity file and toolchain give the same bytes from any folder. The toolchain includes the macOS SDK, which the build does not check. The tested pair is Swift 6.4.2 with macOS SDK 27.2 (26B118). The output is a universal, ad hoc signed binary for macOS 14 or later.
+
+## Build it inside another Swift package
+
+Use this when the host must compile and sign the provider from its own source. Node runs only for the export, not during the Swift build.
+
+```sh
+node native/build.mts --identity identity.json --sources <new directory>
+```
+
+The command writes two targets. Copy both into the package's `Sources` folder.
+
+| Target | Contents |
+| :--- | :--- |
+| `NorthstarEngine` | QuickJS with its licence, the C bridge, and `embedded.h` with the engine as readable text |
+| `Provider` | `main.swift`, which reads the request and writes the reply |
+
+The package needs only normal settings:
+
+```swift
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+    name: "RoadmapProvider",
+    platforms: [.macOS(.v14)],
+    targets: [
+        .target(
+            name: "NorthstarEngine",
+            exclude: ["LICENSE"],
+            cSettings: [.define("NDEBUG"), .define("QUICKJS_NG_BUILD")]
+        ),
+        .executableTarget(name: "Provider", dependencies: ["NorthstarEngine"]),
+    ],
+    cLanguageStandard: .c11
+)
+```
+
+- **Export again** when the identity file or the engine changes. `embedded.h` holds both.
+- **Do not edit the exported files.** Change them here and export again.
+- **Strip the binary before you sign it,** with `strip -S -x`. Otherwise it holds the full paths of the build folder.
+- **Expect compiler warnings from `quickjs-amalgam.c`.** The file is unchanged from its release, so do not treat its warnings as errors.
+- **Keep the main thread's stack at 8 MB,** the macOS default. The bridge lets the engine use 4 MB of it.
+- **Include the notices** for QuickJS, the Unicode data, the atomics header by Marcin Kolny, and Northstar.
+
+A package build gives the same replies as `--out`, but not the same bytes.
 
 ## Requests and replies
 
