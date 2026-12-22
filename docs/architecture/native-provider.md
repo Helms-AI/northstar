@@ -1,7 +1,7 @@
 ---
 type: Architecture
 title: Native Roadmap Provider
-description: How to build and test the self-contained, offline macOS provider that runs the ten roadmap operations.
+description: How to build and test the self-contained, offline macOS provider that runs the eleven roadmap operations.
 status: draft
 tags: [architecture, spi, provider, quickjs, macos]
 generated:
@@ -12,7 +12,7 @@ stale_after: "2027-06-20T16:00:00Z"
 
 # Native Roadmap Provider
 
-`native/` builds one macOS binary that offers all ten operations of `@helms-ai/northstar-roadmap@1`, version 1.2.0. A host such as Workshop sends its saved roadmap in each request and stores what comes back. The binary opens no file, has no network and keeps nothing between requests. It is not part of the installed plugin.
+`native/` builds one macOS binary that offers all eleven operations of `@helms-ai/northstar-roadmap@1`, version 1.2.0. A host such as Workshop sends its saved roadmap in each request and stores what comes back. The binary opens no file, has no network and keeps nothing between requests. It is not part of the installed plugin.
 
 ## Build the provider
 
@@ -35,7 +35,8 @@ The host's plugin owner supplies the identity file. Lifecycle replies repeat the
       "contractVersion": "1.2.0",
       "operations": [
         "import_roadmap", "initialize_roadmap", "load_workspace", "upsert_step", "steer_idea", "verify_ship",
-        "harvest_reality", "generate_swarm_brief", "validate_and_sync", "portfolio_rollup"
+        "harvest_reality", "generate_swarm_brief", "validate_and_sync", "portfolio_rollup",
+        "render_panel"
       ]
     }
   ]
@@ -112,6 +113,7 @@ The process reads one JSON object, writes one reply and exits. Input and output 
 | `generate_swarm_brief` | One engine prompt for each of the three agents |
 | `validate_and_sync` | The engine's checks and critical path. It never syncs, so `syncedSurfaces` is always empty |
 | `portfolio_rollup` | Step counts for each requested project |
+| `render_panel` | One screen of the roadmap, as a [panel to draw](#draw-a-panel) |
 
 A change set holds `baseRevision`, the added steps, and the changed steps. A changed step has its ID and only the fields that changed. An empty string clears a link. The host applies a change set only while `baseRevision` is still its saved revision.
 
@@ -195,6 +197,31 @@ The result has the same format as a `load_workspace` result. This is where its v
 
 Files that cannot be read, name another repository or repeat an ID get `INVALID_PARAMS`. So does a YAML list inside another list, because no registry field needs one.
 
+## Draw a panel
+
+`render_panel` lays out one screen of the saved roadmap. It changes nothing. The host draws the panel and sends a request when a person uses a control.
+
+| `view` field | Value |
+| :--- | :--- |
+| `screen` | `roadmap`, `step`, `objectives` or `ideas` |
+| `page` | The page to show, from 0. A page past the end shows the last page. |
+| `pageSize` | Rows on a page, from 1 to 16 |
+| `stepID` | The step to show. Only the `step` screen needs it. |
+
+The result has these fields:
+
+| Result field | Value |
+| :--- | :--- |
+| `panel` | The tree of rows, labels, lights, texts, buttons and choices |
+| `page`, `pageCount` | The page shown, and how many there are |
+| `actions` | The exact request for each button, and for each option of a choice |
+| `baseRevision` | The roadmap's revision |
+
+- **Add the missing fields before you send an action.** These are `repoPath`, the saved roadmap, any facts, and `actor`. Set `actor` to `human` only when a person used the control.
+- **Shipping can still be held back.** The panel has no GitHub facts, so it offers "Mark shipped" even when the linked issue is open. `verify_ship` then keeps the status.
+- **Long text is shortened.** A label holds 240 bytes and a text holds 4,000 characters. Control characters and invisible marks are removed.
+- **A very long step opens without edits,** because each edit repeats the whole step. The panel says so. This starts at about 90 KB.
+
 ## How the engine runs without Node
 
 The binary holds the engine's own modules from `lib/core`. The build removes only their TypeScript types. QuickJS, a small JavaScript engine written in C, runs them inside the process.
@@ -205,8 +232,9 @@ The binary holds the engine's own modules from `lib/core`. The build removes onl
 | `native/bridge.c` | Starts QuickJS with a 64 MiB memory limit and a 4 MiB stack, and loads the modules |
 | `native/roadmap-provider.mts` | Reads requests and envelopes, and applies the size limit |
 | `native/roadmap-contract.mts` | Holds the contract's types and checks every input |
-| `native/roadmap-operations.mts` | Runs the ten operations with the engine's rules |
+| `native/roadmap-operations.mts` | Runs the eleven operations with the engine's rules |
 | `native/roadmap-import.mts` | Converts Northstar files into a roadmap |
+| `native/roadmap-panel.mts` | Lays out one screen of the roadmap as a panel |
 | `native/quickjs-host.mts` | Adds numeric sorting of objective IDs, which QuickJS lacks. It refuses any other text comparison |
 
 ## Update QuickJS
@@ -225,10 +253,10 @@ To update it:
 ## Test the provider
 
 ```sh
-node --test test/roadmap-provider.test.mts test/native-provider.test.mts
+node --test test/roadmap-provider.test.mts test/roadmap-panel.test.mts test/native-provider.test.mts
 ```
 
-The tests send every request type to the binary and to the engine in Node, then compare the bytes. They repeat this for 2,500 generated requests and for roadmaps close to the size limit. They also check that memory stays below 128 MiB. All test data is invented.
+The tests send every request type to the binary and to the engine in Node, then compare the bytes. They repeat this for 3,000 generated requests and for roadmaps close to the size limit. They also check that memory stays below 128 MiB. All test data is invented.
 
 The native tests allow 2 seconds of CPU and 3 seconds in total. To repeat them in the host's sandbox, set `NORTHSTAR_HOST_PROFILE` to a profile file that defines `WORKER`. Keep that file outside this repository.
 

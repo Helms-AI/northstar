@@ -70,6 +70,7 @@ export const VALID_PARAMS = {
   import_roadmap: FILES,
   initialize_roadmap: START,
   portfolio_rollup: { projectPaths: [PROJECT, '/invented/new-shop'], roadmaps: [base.roadmap] },
+  render_panel: { ...base, view: { screen: 'step', page: 0, pageSize: 8, stepID: 'rm-103' } },
 } as const satisfies Record<OperationName, object>;
 
 export const IDENTITY: ProviderIdentity = {

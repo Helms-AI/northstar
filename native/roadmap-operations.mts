@@ -1,4 +1,4 @@
-// The ten roadmap operations. Each one takes the saved roadmap, or what a new one starts from, and returns a result, so nothing is stored here.
+// The eleven roadmap operations. Each one takes the saved roadmap, or what a new one starts from, and returns a result, so nothing is stored here.
 // The engine decides scores, order, cycles, protected steps and completion. The saved roadmap stays the source of every field.
 
 import { analyzeGraph, findCycles } from '../lib/core/dag.mts';
@@ -8,11 +8,12 @@ import {
   DEFAULT_AUTONOMY_MODE, EFFORTS, nextStepId, normalizeStep, SCHEMA_VERSION, type RoadmapRegistry, type RoadmapStep, type StepImpact,
 } from '../lib/core/types.mts';
 import {
-  OPERATION_INPUTS, parseInput, Refusal, type Actor, type BriefInput, type ChangeSet, type FactsInput, type HarvestDossier, type Idea, type ImportInput, type InitializeInput, type Issue, type Objective, type OperationName,
-  type Portfolio, type PortfolioInput, type ProjectInput, type RepositoryFacts, type Roadmap, type RoadmapOperations, type SteerInput, type Step,
+  OPERATION_INPUTS, parseInput, Refusal, type Actor, type BriefInput, type ChangeSet, type FactsInput, type HarvestDossier, type Idea, type ImportInput, type InitializeInput, type Issue, type Objective, type OperationName, type Panel,
+  type Portfolio, type PortfolioInput, type ProjectInput, type RenderInput, type RepositoryFacts, type Roadmap, type RoadmapOperations, type SteerInput, type Step,
   type StepChange, type SwarmBrief, type SyncInput, type SyncReceipt, type UpsertInput, type VerifyInput,
 } from './roadmap-contract.mts';
 import { readRoadmapFiles } from './roadmap-import.mts';
+import { drawPanel } from './roadmap-panel.mts';
 
 /** The engine has four impact levels. Level 3 counts as Medium in its analysis, and replies keep the saved number. */
 const IMPACT_LEVELS: readonly StepImpact[] = ['Low', 'Medium', 'Medium', 'High', 'Transformative'];
@@ -290,6 +291,11 @@ function portfolioRollup({ projectPaths, roadmaps = [] }: PortfolioInput): Portf
   };
 }
 
+/** Loading first gives the panel the engine's scores and every open idea. */
+function renderPanel({ repoPath, roadmap, view }: RenderInput, providerID: string): Panel {
+  return drawPanel(loadWorkspace({ repoPath, roadmap }, providerID), view);
+}
+
 export const OPERATIONS: { readonly [K in OperationName]: (input: RoadmapOperations[K]['input'], providerID: string) => RoadmapOperations[K]['result'] } = {
   import_roadmap: importRoadmap,
   initialize_roadmap: initializeRoadmap,
@@ -301,4 +307,5 @@ export const OPERATIONS: { readonly [K in OperationName]: (input: RoadmapOperati
   generate_swarm_brief: generateSwarmBrief,
   validate_and_sync: validateAndSync,
   portfolio_rollup: portfolioRollup,
+  render_panel: renderPanel,
 };
