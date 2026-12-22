@@ -3,7 +3,7 @@
 
 import { analyzeGraph, findCycles } from '../lib/core/dag.mts';
 import { buildAgentPrompts, mergeProposals } from '../lib/core/eip-orchestration.mts';
-import { hasCompletionInputs, validateRegistry } from '../lib/core/pipeline.mts';
+import { validateRegistry } from '../lib/core/pipeline.mts';
 import {
   DEFAULT_AUTONOMY_MODE, EFFORTS, nextStepId, normalizeStep, SCHEMA_VERSION, type RoadmapRegistry, type RoadmapStep, type StepImpact,
 } from '../lib/core/types.mts';
@@ -165,12 +165,10 @@ function issueState({ issueNumber }: Step, facts: RepositoryFacts | undefined): 
   return facts?.issues.find(({ number }) => number === issueNumber)?.state;
 }
 
-/** Every criterion must be verified and no fact may contradict it. An agent also needs a commit that the engine accepts as evidence. */
-function mayShip({ repoSlug }: Roadmap, step: Step, actor: Actor, facts: RepositoryFacts | undefined): boolean {
+/** Every criterion must be verified, and no supplied fact may show the issue as open. */
+function mayShip(step: Step, facts: RepositoryFacts | undefined): boolean {
   const { exitCriteria, verifiedCriteriaIndices } = step;
-  if (exitCriteria.length === 0 || verifiedCriteriaIndices.length < exitCriteria.length || issueState(step, facts) === 'open') return false;
-  return actor === 'human' ||
-    (facts?.commits ?? []).some(({ sha }) => hasCompletionInputs(repoSlug, { exit_criteria: [...exitCriteria], shipped_evidence: [sha] }));
+  return exitCriteria.length > 0 && verifiedCriteriaIndices.length === exitCriteria.length && issueState(step, facts) !== 'open';
 }
 
 function verifyShip({ repoPath, roadmap: saved, command, facts, actor = 'agent' }: VerifyInput): ChangeSet {
@@ -180,7 +178,7 @@ function verifyShip({ repoPath, roadmap: saved, command, facts, actor = 'agent' 
   refuseProtected(roadmap, before, actor);
   const verifiedCriteriaIndices = before.exitCriteria.map((_, index) => index).filter((index) => command.verifiedCriteriaIndices.includes(index));
   const verified: Step = { ...before, verifiedCriteriaIndices };
-  return changeStep(roadmap, before, command.markShipped && mayShip(roadmap, verified, actor, facts) ? { ...verified, status: 'shipped' } : verified);
+  return changeStep(roadmap, before, command.markShipped && mayShip(verified, facts) ? { ...verified, status: 'shipped' } : verified);
 }
 
 function driftNotes({ steps }: Roadmap, facts: RepositoryFacts | undefined): readonly string[] {

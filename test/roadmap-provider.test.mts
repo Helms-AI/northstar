@@ -195,7 +195,7 @@ test('upsert_step adds a step with the next ID or the given ID', () => {
   refuse('upsert_step', { ...project(steps), command: commandFor(makeStep('rm-120'), { title: '  ' }) }, 'INVALID_PARAMS');
 });
 
-test('agents cannot edit pinned, blocked or parked steps, pin a step, or mark one shipped without evidence', () => {
+test('agents cannot edit pinned, blocked or parked steps, pin a step, or ship one with upsert_step', () => {
   for (const state of [{ humanPin: true }, { status: 'blocked' }, { status: 'parked' }] as const) {
     const step = makeStep('rm-101', state);
     const edits = [
@@ -256,8 +256,7 @@ test('verify_ship ships only a complete step that no supplied fact contradicts',
   const held = [{ id: 'rm-101', verifiedCriteriaIndices: [0, 1] }];
   assert.deepEqual(verify([1, 0, 1, 7], { facts: FACTS }), shipped);
   assert.deepEqual(verify([0, 1], { actor: 'human' }), shipped);
-  assert.deepEqual(verify([0, 1]), held, 'an agent needs evidence');
-  assert.deepEqual(verify([0, 1], { facts: { ...FACTS, commits: [{ sha: 'not a commit', subject: '' }] } }), held);
+  assert.deepEqual(verify([0, 1]), shipped, 'the contract has no field for evidence');
   for (const actor of [{}, { actor: 'human' }] as const) {
     assert.deepEqual(verify([0, 1], { facts: open, ...actor }), held, 'the issue is open');
     assert.deepEqual(verify([1], { facts: FACTS, ...actor }), [{ id: 'rm-101', verifiedCriteriaIndices: [1] }], 'a criterion is missing');

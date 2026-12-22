@@ -74,7 +74,7 @@ The host sets `actor`. A request without it counts as an agent's.
 
 - Only a person can edit a pinned, blocked or parked step, or pin a step.
 - Only a person can set a step to shipped with `upsert_step`. Agents use `verify_ship`.
-- `verify_ship` ships a step only when every exit criterion is verified and no supplied fact shows its issue as open. An agent must also supply a commit. Otherwise it records the criteria and keeps the status.
+- `verify_ship` ships a step only when every exit criterion is verified and no supplied fact shows its issue as open. Otherwise it records the criteria and keeps the status.
 
 ### Errors
 
@@ -92,6 +92,7 @@ An edit is refused only for a problem that it adds. Older faults in the roadmap 
 ### Differences between the contract and the engine
 
 - The engine has four impact levels, but the contract scores impact from 1 to 5. Level 3 counts as Medium in the engine's analysis. Replies keep the saved number.
+- The engine needs a commit, pull request or release as evidence before it ships a step. The contract has no field for one, so `verify_ship` does not ask for it.
 - The critical path covers remaining work, so it leaves out shipped steps.
 
 ## How the engine runs without Node
