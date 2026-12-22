@@ -9,18 +9,12 @@ import { text } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { buildEngineBinary, buildNativeProvider, nativeToolchainProblem, QUICKJS_FILES, verifyQuickJS } from '../native/build.mts';
-import { handleProviderInput, MAX_PROVIDER_INPUT_BYTES, projectRoadmap, type ProviderIdentity } from '../native/roadmap-provider.mts';
-import {
-  EFFORTS, HORIZONS, IMPACTS, normalizeStep, STATUSES, TIERS, type ProposalInput, type RoadmapRegistry,
-} from '../lib/core/types.mts';
+import type { Roadmap, Step } from '../native/roadmap-contract.mts';
+import { handleProviderInput, MAX_PROVIDER_INPUT_BYTES } from '../native/roadmap-provider.mts';
+import { HORIZONS, STATUSES, TIERS } from '../lib/core/types.mts';
+import { FACTS, IDENTITY, makeRoadmap, makeStep, PROJECT, request, VALID_PARAMS, wrapRequest } from './roadmap-fixtures.mts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const CONTRACT = '@helms-ai/northstar-roadmap@1';
-const IDENTITY: ProviderIdentity = {
-  pluginID: 'example.roadmap',
-  version: '9.8.7',
-  offers: [{ id: 'northstar-engine', contract: CONTRACT, contractVersion: '1.0.0', operations: ['load_workspace'] }],
-};
 /** Optional path to the host's own sandbox profile. Host configuration stays out of this repository. */
 const HOST_PROFILE = process.env['NORTHSTAR_HOST_PROFILE'];
 const skip = nativeToolchainProblem() ?? false;
@@ -75,34 +69,28 @@ async function forEachInput<T>(items: readonly T[], check: (item: T, index: numb
   }));
 }
 
-const DIRECT = { spi: '0.2', id: 'request-1', contract: CONTRACT, op: 'load_workspace', params: { repoPath: '/fixture/alpha' } };
-const { contract: _contract, ...INHERITED } = DIRECT;
-const WORKER = {
-  schema: 'workshop-worker@1', id: '0F0E0D0C-1111-4222-8333-444455556666',
-  operation: { contract: CONTRACT, version: '1.0.0', name: 'load_workspace' }, text: JSON.stringify(DIRECT),
-};
+const DIRECT = request('load_workspace', VALID_PARAMS.load_workspace);
+const WORKER = wrapRequest('load_workspace', VALID_PARAMS.load_workspace);
 const PROBE = { schema: 'workshop-lifecycle-probe@1', phase: 'handshake', nonce: WORKER.id, artifactDigest: 'a'.repeat(64) };
-const wrap = (inner: unknown): object => ({ ...WORKER, text: JSON.stringify(inner) });
+const HALF = MAX_PROVIDER_INPUT_BYTES / 2;
 
+/** Every outcome that the provider can give. test/roadmap-provider.test.mts checks what each one means. */
 const REQUESTS: readonly unknown[] = [
-  DIRECT, { ...DIRECT, params: { repoPath: '/fixture/beta', extra: [1, 2.5, true, null] } }, { ...DIRECT, id: 'é😀"\\\n/' },
-  { ...DIRECT, op: 'upsert_step' }, { ...DIRECT, op: 'portfolio_rollup', params: undefined }, { ...DIRECT, op: 'unknown' },
-  { ...DIRECT, contract: 'wrong' }, { ...DIRECT, spi: '0.1' }, { ...DIRECT, id: '' }, { ...DIRECT, id: 7 }, { ...DIRECT, params: null },
-  { ...DIRECT, params: { repoPath: '/fixture/other' } }, { ...DIRECT, params: { repoPath: 5 } }, INHERITED, {}, [], null, 'text', 5,
-  { ...DIRECT, schema: null }, { schema: 'unknown' },
-  { ...DIRECT, id: 'é'.repeat(32_000) }, wrap({ ...DIRECT, id: '"'.repeat(15_900) }), { ...DIRECT, id: 'x'.repeat(60_000) },
-  WORKER, wrap(INHERITED), wrap({ ...DIRECT, params: { repoPath: '/fixture/beta' } }), wrap({ ...DIRECT, contract: null }),
-  wrap({ ...DIRECT, op: 'upsert_step' }), wrap({ ...DIRECT, params: {} }), wrap([]), { ...WORKER, text: 'bad' }, { ...WORKER, text: 5 },
-  { ...WORKER, id: 'bad' }, { ...WORKER, extra: true }, { ...WORKER, schema: 'workshop-worker@2' },
-  ...[{ name: 'upsert_step' }, { version: '2.0.0' }, { contract: 'other@1' }, { extra: true }].map((change) => ({ ...WORKER, operation: { ...WORKER.operation, ...change } })),
-  PROBE, { ...PROBE, phase: 'health' }, { ...PROBE, phase: 'other' }, { ...PROBE, nonce: 'bad' }, { ...PROBE, artifactDigest: 'A'.repeat(64) }, { ...PROBE, extra: 1 },
+  ...Object.entries(VALID_PARAMS).flatMap(([op, params]) => [request(op, params), wrapRequest(op, params), wrapRequest(op, { ...params, extra: 1 })]),
+  request('load_workspace', { repoPath: '/invented/é😀' }), { ...DIRECT, id: 'é😀"\\\n/' }, { ...DIRECT, id: '\ud800' },
+  request('steer_idea', { ...VALID_PARAMS.steer_idea, ideaID: 'rm-404' }), request('unknown', {}), request('verify_ship', { ...VALID_PARAMS.verify_ship, command: { stepID: 'rm-102', verifiedCriteriaIndices: [], markShipped: false } }),
+  { ...DIRECT, contract: 'wrong' }, { ...DIRECT, spi: '0.1' }, { ...DIRECT, id: 7 }, { ...DIRECT, params: null }, {}, [], null, 'text', 5,
+  request('generate_swarm_brief', { ...VALID_PARAMS.generate_swarm_brief, context: 'é'.repeat(HALF / 2) }), { ...DIRECT, id: '"'.repeat(HALF - 9_000) },
+  { ...DIRECT, schema: null }, { schema: 'unknown' }, { ...WORKER, text: 'bad' }, { ...WORKER, id: 'bad' }, { ...WORKER, extra: true },
+  ...[{ name: 'upsert_step' }, { version: '1.0.0' }, { contract: 'other@1' }, { extra: true }].map((change) => ({ ...WORKER, operation: { ...WORKER.operation, ...change } })),
+  PROBE, { ...PROBE, phase: 'health' }, { ...PROBE, phase: 'other' }, { ...PROBE, extra: 1 },
 ];
 
 async function checkRequests(profile?: string): Promise<void> {
   await forEachInput(REQUESTS, async (request) => {
     const input = JSON.stringify(request);
     const expected = handleProviderInput(input, IDENTITY);
-    assert.deepEqual(await run(input, profile), { status: expected.exitCode, stdout: expected.output, stderr: '' }, input);
+    assert.deepEqual(await run(input, profile), { status: expected.exitCode, stdout: expected.output, stderr: '' }, input.slice(0, 300));
   });
 }
 
@@ -111,18 +99,68 @@ test('the binary gives the same bytes as the engine in Node for every request', 
 test('the binary gives the same answers in the host sandbox', { skip: skip || (HOST_PROFILE ? false : 'Set NORTHSTAR_HOST_PROFILE to the host profile.') },
   () => checkRequests(HOST_PROFILE));
 
-test('size limits, broken input and hostile input are rejected cleanly within the limits', { skip }, async () => {
-  const pad = (size: number): string => JSON.stringify(DIRECT).padEnd(size, ' ');
-  assert.equal((await run(pad(MAX_PROVIDER_INPUT_BYTES))).status, 0);
-  const nested = '['.repeat(30_000) + ']'.repeat(30_000);
-  const wide = `{"params":[${'1,'.repeat(32_000)}1]}`;
-  for (const input of [pad(MAX_PROVIDER_INPUT_BYTES + 1), '', '{', nested, wide, Buffer.from([0x7b, 0xff, 0x7d])]) {
-    assert.deepEqual(await run(input), { status: 64, stdout: '', stderr: '' });
+const pad = (size: number): string => JSON.stringify(DIRECT).padEnd(size, ' ');
+/** A roadmap close to the size limit, in one long chain of dependencies. This is the slowest shape for the engine. */
+function chain(length: number, summary: string): Roadmap {
+  const steps = Array.from({ length }, (_, index) => makeStep(`rm-${index + 101}`, { summary, dependsOn: index > 0 ? [`rm-${index + 100}`] : [] }));
+  return makeRoadmap({ steps, ideas: [] });
+}
+
+test('broken, oversized and hostile input gets a refusal within the limits', { skip }, async () => {
+  assert.equal(JSON.parse((await run(pad(MAX_PROVIDER_INPUT_BYTES))).stdout).ok, true);
+  const nested = '['.repeat(HALF) + ']'.repeat(HALF);
+  const cases: readonly (readonly [string | Buffer, string])[] = [
+    [pad(MAX_PROVIDER_INPUT_BYTES + 1), 'ROADMAP_TOO_LARGE'], [`${' '.repeat(MAX_PROVIDER_INPUT_BYTES)}é`, 'ROADMAP_TOO_LARGE'], [pad(5 * MAX_PROVIDER_INPUT_BYTES), 'ROADMAP_TOO_LARGE'],
+    ['', 'INVALID_PARAMS'], ['{', 'INVALID_PARAMS'], [nested, 'INVALID_PARAMS'], [`{"params":[${'1,'.repeat(HALF - 100)}1]}`, 'INVALID_PARAMS'],
+    [Buffer.from(JSON.stringify(DIRECT).replace('Invented', '\xff'), 'latin1'), 'INVALID_PARAMS'],
+  ];
+  await forEachInput(cases, async ([input, code]) => {
+    const { status, stdout, stderr } = await run(input);
+    assert.deepEqual([status, stderr], [0, ''], code);
+    assert.equal(JSON.parse(stdout).error.code, code);
+  });
+});
+
+test('every operation handles a roadmap near the size limit within the time limits', { skip }, async (t) => {
+  const roadmap = chain(600, 'x'.repeat(1_300));
+  await forEachInput(Object.entries(VALID_PARAMS), async ([op, params]) => {
+    const change = op === 'verify_ship' ? { command: { stepID: 'rm-400', verifiedCriteriaIndices: [0, 1], markShipped: true } }
+      : op === 'steer_idea' ? { ideaID: 'rm-400', roadmap: { ...roadmap, steps: roadmap.steps.map((step) => (step.id === 'rm-400' ? { ...step, status: 'idea' } : step)) } } : {};
+    const large = op === 'portfolio_rollup' ? { ...params, roadmaps: [roadmap] } : { ...params, roadmap, ...change };
+    const input = JSON.stringify(request(op, large));
+    assert.ok(input.length > 0.85 * MAX_PROVIDER_INPUT_BYTES && input.length < MAX_PROVIDER_INPUT_BYTES, `${input.length}`);
+    const started = performance.now();
+    const reply = await run(input);
+    t.diagnostic(`${op}: ${Math.round(performance.now() - started)} ms`);
+    assert.deepEqual(reply, { status: 0, stdout: handleProviderInput(input, IDENTITY).output, stderr: '' }, op);
+    assert.equal(JSON.parse(reply.stdout).ok, true, reply.stdout.slice(0, 300));
+  });
+});
+
+test('a very long dependency chain gets an answer or a refusal, never a crash', { skip }, async () => {
+  for (const [length, expected] of [[2_000, { validate_and_sync: 'ok', upsert_step: 'ok' }], [4_000, { validate_and_sync: 'ROADMAP_TOO_LARGE', upsert_step: null }]] as const) {
+    const { steps, ...rest } = chain(length, '');
+    const small = steps.map((step) => ({ ...step, title: 'x', objectiveIDs: [], exitCriteria: [] }));
+    // Reversed steps make the engine follow the whole chain at once.
+    for (const order of [small, [...small].reverse()]) {
+      const project = { repoPath: PROJECT, roadmap: { ...rest, steps: order } };
+      const command = { ...VALID_PARAMS.upsert_step.command, dependsOn: [`rm-${length + 100}`] };
+      await forEachInput([request('validate_and_sync', { ...project, dryRun: true }), request('upsert_step', { ...project, command })], async (value) => {
+        const input = JSON.stringify(value);
+        assert.ok(input.length < MAX_PROVIDER_INPUT_BYTES, `${input.length}`);
+        const { status, stdout } = await run(input);
+        assert.equal(status, 0, `${value.op} ${length}`);
+        const outcome: string = JSON.parse(stdout).error?.code ?? 'ok';
+        // Near the stack limit, either result is correct.
+        const wanted = expected[value.op as keyof typeof expected];
+        assert.ok(wanted ? outcome === wanted : ['ok', 'ROADMAP_TOO_LARGE'].includes(outcome), `${value.op} ${length}: ${outcome}`);
+      });
+    }
   }
 });
 
 /** Seeded, so a failure always repeats. */
-function randomCases(count: number): { registry: RoadmapRegistry; proposals: ProposalInput[] }[] {
+function randomRequests(count: number): readonly string[] {
   let seed = 64;
   const next = (limit: number): number => {
     seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
@@ -130,47 +168,49 @@ function randomCases(count: number): { registry: RoadmapRegistry; proposals: Pro
   };
   const pick = <T,>(values: readonly T[]): T => values[next(values.length)]!;
   const some = <T,>(values: readonly T[], odds: number): T[] => values.filter(() => next(odds) === 0);
-  const ballots = ['ENDORSE', 'REFINE', 'DEFER_MAYBE_LATER', 'REJECT_NON_GOAL', 'ESCALATE_TO_HUMAN'] as const;
+  const goals = ['Fresh bread', 'NS-2', 'Zero waste', 'unknown'];
   return Array.from({ length: count }, () => {
-    const ids = Array.from({ length: 1 + next(9) }, (_, index) => `rm-${100 + index}`);
-    const shuffled = ids.map((id) => ({ id, key: next(1e6) })).sort((a, b) => a.key - b.key).map(({ id }) => id);
-    const goals = ['NS-1', 'NS-2', 'NS-10', 'NS-11'];
-    const steps = shuffled.map((id) => {
-      const earlier = ids.slice(0, ids.indexOf(id));
-      const depends = some(next(12) === 0 ? ids : earlier, 3);
-      if (next(80) === 0) depends.push('rm-999');
-      return normalizeStep({
-        id, title: next(150) === 0 ? ' ' : `Step ${id}`, tier: pick(TIERS), status: pick(STATUSES), horizon: pick(HORIZONS), effort: pick(EFFORTS),
-        impact: pick(IMPACTS), human_pin: next(4) === 0, depends_on: depends, north_stars: some(goals, 2), exit_criteria: some(['one', 'two'], 2),
-        github: { issue: next(2) ? next(90) : null }, updated_at: '2026-01-15',
-      });
+    const ids = Array.from({ length: 1 + next(9) }, (_, index) => `rm-${101 + index}`);
+    const order = ids.map((id) => ({ id, key: next(1e6) })).sort((a, b) => a.key - b.key).map(({ id }) => id);
+    const randomStep = (id: string): Step => makeStep(id, {
+      title: next(20) === 0 ? ' ' : `Step ${id}`, tier: pick(TIERS), status: pick(STATUSES), horizon: pick(HORIZONS), effort: 1 + next(5), impact: 1 + next(5),
+      dependsOn: [...some(next(8) === 0 ? ids : ids.slice(0, ids.indexOf(id)), 3), ...(next(10) === 0 ? ['rm-999'] : [])],
+      objectiveIDs: some(goals, 2), exitCriteria: some(['one', 'two'], 2), verifiedCriteriaIndices: some([0, 1], 2), humanPin: next(4) === 0, issueNumber: next(2) ? next(4) : null,
     });
-    const proposals = some(ids, 2).map((id): ProposalInput => ({
-      id: next(8) === 0 ? 'NEW' : id, action: pick(['add', 'update', 'defer', 'promote', 'mark-shipped', 'supersede'] as const), title: `New ${id}`, tier: pick(TIERS), horizon: pick(HORIZONS),
-      ...(next(3) === 0 ? { status: pick(STATUSES) } : {}), ...(next(6) === 0 ? { depends_on: some(ids, 4) } : {}),
-      ...(next(3) === 0 ? { shipped_evidence: ['PR #7'] } : {}),
-      ...(next(4) === 0 ? {} : { votes: { claude: pick(ballots), codex: pick(ballots), ...(next(4) ? { antigravity: pick(ballots) } : {}) } }),
-    }));
-    return {
-      registry: {
-        schema_version: 1, repo: 'example/generated', last_run_at: '2026-01-15T00:00:00Z', last_analyzed_sha: null, autonomy_mode: 'review',
-        north_stars: goals.slice(0, 3).map((id) => ({ id, title: `Goal ${id}` })), steps,
-      },
-      proposals,
-    };
+    const { verifiedCriteriaIndices: _verified, issueNumber: _issue, id, ...plan } = randomStep(pick(ids));
+    const project = { repoPath: PROJECT, roadmap: makeRoadmap({ steps: order.map(randomStep), ideas: [] }) };
+    const facts = next(3) === 0 ? {} : { facts: { ...FACTS, issues: [0, 1, 2].map((number) => ({ number, title: '', state: pick(['open', 'closed']) })) } };
+    const actor = next(3) === 0 ? {} : { actor: pick(['human', 'agent']) };
+    const op = pick(Object.keys(VALID_PARAMS) as (keyof typeof VALID_PARAMS)[]);
+    const params = {
+      load_workspace: project,
+      upsert_step: { ...project, ...actor, command: { ...plan, ...(next(4) === 0 ? {} : { id }) } },
+      steer_idea: { ...project, ...actor, ideaID: project.roadmap.steps.find(({ status }) => status === 'idea')?.id ?? id, action: pick(['promote', 'defer', 'park']) },
+      verify_ship: { ...project, ...actor, ...facts, command: { stepID: id, verifiedCriteriaIndices: [next(3), 0, 1], markShipped: next(3) > 0 } },
+      harvest_reality: { ...project, ...facts },
+      generate_swarm_brief: { ...project, ...facts, focusTopic: 'crust', horizon: pick(HORIZONS) },
+      validate_and_sync: { ...project, ...facts, dryRun: true },
+      portfolio_rollup: { projectPaths: [PROJECT], roadmaps: [project.roadmap] },
+    }[op];
+    return JSON.stringify(request(op, params));
   });
 }
 
-test('the embedded engine matches Node on 2,000 generated roadmaps', { skip }, async () => {
-  const cases = randomCases(2000);
-  const expected = cases.map(({ registry, proposals }) => projectRoadmap(registry, proposals));
-  assert.ok(expected.filter((item) => item.ok).length > 500, 'enough valid roadmaps');
-  assert.ok(expected.filter((item) => !item.ok).length > 100, 'enough invalid roadmaps');
-  assert.ok(expected.filter((item) => item.skippedPinned.length > 0).length > 100, 'enough refused changes');
-  const starts = Array.from({ length: cases.length / 10 }, (_, index) => index * 10);
+test('the embedded engine matches Node on 2,000 generated requests', { skip }, async () => {
+  const requests = randomRequests(2000);
+  const expected = requests.map((input) => handleProviderInput(input, IDENTITY).output);
+  const outcomes = new Map<string, number>();
+  for (const output of expected) {
+    const outcome: string = JSON.parse(output).error?.code ?? 'ok';
+    outcomes.set(outcome, (outcomes.get(outcome) ?? 0) + 1);
+  }
+  for (const [outcome, minimum] of [['ok', 1000], ['DENIED', 50], ['DAG_CYCLE', 5], ['INVALID_PARAMS', 5], ['NOT_FOUND', 20]] as const) {
+    assert.ok((outcomes.get(outcome) ?? 0) >= minimum, `${outcome}: ${outcomes.get(outcome)}`);
+  }
+  const starts = Array.from({ length: requests.length / 20 }, (_, index) => index * 20);
   await forEachInput(starts, async (start) => {
-    const reply = await run(JSON.stringify(cases.slice(start, start + 10)), undefined, tool);
-    assert.deepEqual(reply, { status: 0, stdout: JSON.stringify(expected.slice(start, start + 10)), stderr: '' }, `cases from ${start}`);
+    const reply = await run(JSON.stringify(requests.slice(start, start + 20)), undefined, tool);
+    assert.deepEqual(reply, { status: 0, stdout: JSON.stringify(expected.slice(start, start + 20)), stderr: '' }, `requests from ${start}`);
   });
 });
 
@@ -183,8 +223,9 @@ function peakFootprint(binary: string, input: string): { readonly status: number
 test('memory stays below 128 MiB, even when a script tries to use more', { skip }, (t) => {
   const limit = 128 * 1024 * 1024;
   for (const [name, binary, input, status] of [
-    ['normal request', provider, JSON.stringify(DIRECT), 0], ['deep input', provider, '['.repeat(65_536), 64],
-    ['wide input', provider, `{"params":[${'{},'.repeat(21_000)}1]}`, 64], ['runaway script', tool, '"fill-memory"', 70],
+    ['normal request', provider, JSON.stringify(DIRECT), 0], ['large roadmap', provider, JSON.stringify(request('load_workspace', { repoPath: PROJECT, roadmap: chain(600, 'x'.repeat(1_300)) })), 0],
+    ['long chain', provider, JSON.stringify(request('validate_and_sync', { repoPath: PROJECT, roadmap: chain(2_000, ''), dryRun: true })), 0],
+    ['deep input', provider, '['.repeat(MAX_PROVIDER_INPUT_BYTES), 0], ['wide input', provider, `{"params":[${'{},'.repeat(340_000)}1]}`, 0], ['runaway script', tool, '"fill-memory"', 70],
   ] as const) {
     const peak = peakFootprint(binary, input);
     t.diagnostic(`${name}: ${(peak.bytes / 1024 / 1024).toFixed(1)} MiB`);

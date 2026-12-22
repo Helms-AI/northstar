@@ -1,18 +1,18 @@
 ---
 type: Architecture
 title: Native Roadmap Provider
-description: How to build and test the self-contained, read-only macOS provider that answers roadmap requests with invented data.
+description: How to build and test the self-contained, offline macOS provider that runs the eight roadmap operations.
 status: draft
 tags: [architecture, spi, provider, quickjs, macos]
 generated:
   by: northstar/0.5.7
-  at: "2026-12-22T13:00:00Z"
-stale_after: "2027-06-20T13:00:00Z"
+  at: "2026-12-22T15:00:00Z"
+stale_after: "2027-06-20T15:00:00Z"
 ---
 
 # Native Roadmap Provider
 
-`native/` builds one macOS binary that offers `load_workspace` from `@helms-ai/northstar-roadmap@1`. Use it to prove that a host can load a second, independent roadmap provider. It contains invented data only. It never reads a real roadmap, and it is not part of the installed plugin.
+`native/` builds one macOS binary that offers all eight operations of `@helms-ai/northstar-roadmap@1`, version 1.1.0. A host such as Workshop sends its saved roadmap in each request and stores what comes back. The binary opens no file, has no network and keeps nothing between requests. It is not part of the installed plugin.
 
 ## Build the provider
 
@@ -32,8 +32,11 @@ The host's plugin owner supplies the identity file. Lifecycle replies repeat the
     {
       "id": "northstar-engine",
       "contract": "@helms-ai/northstar-roadmap@1",
-      "contractVersion": "1.0.0",
-      "operations": ["load_workspace"]
+      "contractVersion": "1.1.0",
+      "operations": [
+        "load_workspace", "upsert_step", "steer_idea", "verify_ship",
+        "harvest_reality", "generate_swarm_brief", "validate_and_sync", "portfolio_rollup"
+      ]
     }
   ]
 }
@@ -43,17 +46,53 @@ The same source, identity file and toolchain give the same bytes from any folder
 
 ## Requests and replies
 
-The process reads one JSON object, writes one reply and exits. Input and output can each hold at most 65,536 bytes.
+The process reads one JSON object, writes one reply and exits. Input and output can each hold at most 1,048,576 bytes.
 
 | Input | Reply |
 | :--- | :--- |
-| Direct SPI 0.2 `load_workspace` for `/fixture/alpha` or `/fixture/beta` | The workspace |
-| Any other contract operation sent directly | `DENIED`, because the provider is read-only |
-| The same `load_workspace` request in a `workshop-worker@1` envelope | The envelope, with the reply in `text` |
+| Direct SPI 0.2 request | The result or an error |
+| `workshop-worker@1` envelope around a request | The same envelope, with the result or error in `text` |
 | `workshop-lifecycle-probe@1` handshake or health | The challenge plus the build identity |
-| Anything else | Exit code 64 and no output |
+| A wrong envelope, a wrong probe or an unknown `schema` | Exit code 64 and no output |
 
-The contract scores impact from 1 to 5, but the engine has four levels. Low is 1, Medium is 2, High is 4 and Transformative is 5. Effort maps directly from XS (1) to XL (5).
+### Operations
+
+| Operation | Result |
+| :--- | :--- |
+| `load_workspace` | The saved roadmap in its saved order, with new objective scores |
+| `upsert_step`, `steer_idea`, `verify_ship` | A change set |
+| `harvest_reality` | Commits, pinned issues, steps to verify and differences from GitHub, all from the supplied facts |
+| `generate_swarm_brief` | One engine prompt for each of the three agents |
+| `validate_and_sync` | The engine's checks and critical path. It never syncs, so `syncedSurfaces` is always empty |
+| `portfolio_rollup` | Step counts for each requested project |
+
+A change set holds `baseRevision`, the added steps, and the changed steps. A changed step has its ID and only the fields that changed. Null clears a link. The host applies a change set only while `baseRevision` is still its saved revision.
+
+### Who can edit
+
+The host sets `actor`. A request without it counts as an agent's.
+
+- Only a person can edit a pinned, blocked or parked step, or pin a step.
+- Only a person can set a step to shipped with `upsert_step`. Agents use `verify_ship`.
+- `verify_ship` ships a step only when every exit criterion is verified and no supplied fact shows its issue as open. An agent must also supply a commit. Otherwise it records the criteria and keeps the status.
+
+### Errors
+
+| Code | Meaning |
+| :--- | :--- |
+| `INVALID_PARAMS` | Damaged JSON, a wrong protocol or contract, or a missing, extra or wrong field |
+| `UNSUPPORTED_OP` | The contract has no such operation |
+| `NOT_FOUND` | The roadmap has no such step or idea |
+| `DENIED` | An agent tried an edit that only a person can make |
+| `DAG_CYCLE` | The edit would create a dependency cycle |
+| `ROADMAP_TOO_LARGE` | The request or reply is over the size limit, a dependency chain is too long, or `validate_and_sync` got more than 2,000 open steps |
+
+An edit is refused only for a problem that it adds. Older faults in the roadmap never block other work.
+
+### Differences between the contract and the engine
+
+- The engine has four impact levels, but the contract scores impact from 1 to 5. Level 3 counts as Medium in the engine's analysis. Replies keep the saved number.
+- The critical path covers remaining work, so it leaves out shipped steps.
 
 ## How the engine runs without Node
 
@@ -62,9 +101,10 @@ The binary holds the engine's own modules from `lib/core`. The build removes onl
 | File | Purpose |
 | :--- | :--- |
 | `native/main.swift` | Reads the request, checks its size and writes the reply |
-| `native/bridge.c` | Starts QuickJS with a 64 MiB memory limit and loads the modules |
-| `native/roadmap-provider.mts` | Checks requests and calls the engine rules |
-| `native/disposable-workspaces.mts` | Holds the invented data |
+| `native/bridge.c` | Starts QuickJS with a 64 MiB memory limit and a 4 MiB stack, and loads the modules |
+| `native/roadmap-provider.mts` | Reads requests and envelopes, and applies the size limit |
+| `native/roadmap-contract.mts` | Holds the contract's types and checks every input |
+| `native/roadmap-operations.mts` | Runs the eight operations with the engine's rules |
 | `native/quickjs-host.mts` | Adds numeric sorting of objective IDs, which QuickJS lacks. It refuses any other text comparison |
 
 ## Update QuickJS
@@ -86,7 +126,7 @@ To update it:
 node --test test/roadmap-provider.test.mts test/native-provider.test.mts
 ```
 
-The tests send every request type to the binary and to the engine in Node, then compare the bytes. They repeat this for 2,000 generated roadmaps. They also check that memory stays below 128 MiB.
+The tests send every request type to the binary and to the engine in Node, then compare the bytes. They repeat this for 2,000 generated requests and for roadmaps close to the size limit. They also check that memory stays below 128 MiB. All test data is invented.
 
 The native tests allow 2 seconds of CPU and 3 seconds in total. To repeat them in the host's sandbox, set `NORTHSTAR_HOST_PROFILE` to a profile file that defines `WORKER`. Keep that file outside this repository.
 
