@@ -1,7 +1,7 @@
 ---
 type: Architecture
 title: Native Roadmap Provider
-description: How to build and test the self-contained, offline macOS provider that runs the eight roadmap operations.
+description: How to build and test the self-contained, offline macOS provider that runs the eleven roadmap operations.
 status: draft
 tags: [architecture, spi, provider, quickjs, macos]
 generated:
@@ -12,7 +12,7 @@ stale_after: "2027-06-20T16:00:00Z"
 
 # Native Roadmap Provider
 
-`native/` builds one macOS binary that offers all eight operations of `@helms-ai/northstar-roadmap@1`, version 1.1.0. A host such as Workshop sends its saved roadmap in each request and stores what comes back. The binary opens no file, has no network and keeps nothing between requests. It is not part of the installed plugin.
+`native/` builds one macOS binary that offers all eleven operations of `@helms-ai/northstar-roadmap@1`, version 1.2.0. A host such as Workshop sends its saved roadmap in each request and stores what comes back. The binary opens no file, has no network and keeps nothing between requests. It is not part of the installed plugin.
 
 ## Build the provider
 
@@ -32,10 +32,11 @@ The host's plugin owner supplies the identity file. Lifecycle replies repeat the
     {
       "id": "example-provider",
       "contract": "@helms-ai/northstar-roadmap@1",
-      "contractVersion": "1.1.0",
+      "contractVersion": "1.2.0",
       "operations": [
-        "load_workspace", "upsert_step", "steer_idea", "verify_ship",
-        "harvest_reality", "generate_swarm_brief", "validate_and_sync", "portfolio_rollup"
+        "import_roadmap", "initialize_roadmap", "load_workspace", "upsert_step", "steer_idea", "verify_ship",
+        "harvest_reality", "generate_swarm_brief", "validate_and_sync", "portfolio_rollup",
+        "render_panel"
       ]
     }
   ]
@@ -91,7 +92,7 @@ A package build gives the same replies as `--out`, but not the same bytes.
 
 ## Requests and replies
 
-The process reads one JSON object, writes one reply and exits. Input and output can each hold at most 1,048,576 bytes.
+The process reads one JSON object, writes one reply and exits. Input and output can each hold at most 1,048,576 bytes. The limit covers the whole JSON message, after escaping.
 
 | Input | Reply |
 | :--- | :--- |
@@ -104,12 +105,15 @@ The process reads one JSON object, writes one reply and exits. Input and output 
 
 | Operation | Result |
 | :--- | :--- |
+| `import_roadmap` | A new roadmap from the text of [Northstar files](#import-northstar-files), with objective scores |
+| `initialize_roadmap` | A [new roadmap](#start-a-new-roadmap) with a vision, non-goals and objectives, but no steps |
 | `load_workspace` | The saved roadmap in its saved order, with new objective scores |
 | `upsert_step`, `steer_idea`, `verify_ship` | A change set |
 | `harvest_reality` | Commits, pinned issues, steps to verify and differences from GitHub, all from the supplied facts |
 | `generate_swarm_brief` | One engine prompt for each of the three agents |
 | `validate_and_sync` | The engine's checks and critical path. It never syncs, so `syncedSurfaces` is always empty |
 | `portfolio_rollup` | Step counts for each requested project |
+| `render_panel` | One screen of the roadmap, as a [panel to draw](#draw-a-panel) |
 
 A change set holds `baseRevision`, the added steps, and the changed steps. A changed step has its ID and only the fields that changed. An empty string clears a link. The host applies a change set only while `baseRevision` is still its saved revision.
 
@@ -119,7 +123,8 @@ The host sets `actor`. A request without it counts as an agent's.
 
 - Only a person can edit a pinned, blocked or parked step, or pin a step.
 - Only a person can set a step to shipped with `upsert_step`. Agents use `verify_ship`.
-- `verify_ship` ships a step only when every exit criterion is verified and no supplied fact shows its issue as open. Otherwise it records the criteria and keeps the status.
+- `verify_ship` ships a step only when every exit criterion is verified. Otherwise it records the criteria and keeps the status.
+- If the step has a linked issue, an agent also needs a supplied fact that shows the issue as closed. A person can ship while the issue's state is unknown, but not while it is open.
 
 ### Errors
 
@@ -140,11 +145,40 @@ An edit is refused only for a problem that it adds. Older faults in the roadmap 
 - The engine needs a commit, pull request or release as evidence before it ships a step. The contract has no field for one, so `verify_ship` does not ask for it.
 - The critical path covers remaining work, so it leaves out shipped steps.
 
-## Convert Northstar files into a roadmap
+## Start a new roadmap
 
-`importRoadmap` in `native/roadmap-import.mts` turns the text of three files into the contract's roadmap. The provider binary does not include it yet, so it needs Node 24.
+`initialize_roadmap` starts a roadmap for a project that has no Northstar files. Every field is required, and any other field is an error.
 
-The host reads the files and passes in their text, the branch, the commit and the provider's ID. By default, they are on the `northstar-roadmap` branch: `.northstar/store.json`, `Roadmap-Registry.md` and `Trajectory.md`.
+| Request field | Value |
+| :--- | :--- |
+| `repoPath` | The project's path |
+| `repoSlug` | `owner/name` without spaces, or `local/folder` if the project has no remote |
+| `revision` | The number that the host gives the new roadmap, from 0 |
+| `vision` | Text, which can be empty |
+| `nonGoals` | A list of texts. The list can be empty, but its items cannot. |
+| `objectives` | A list of titles, with the same rule. They become `NS-1`, `NS-2` and so on. |
+
+The result has the same format as a `load_workspace` result, with no steps or ideas. Set the vision, non-goals and objectives here, because no other operation changes them. A list of more than 10,000 objectives gets `ROADMAP_TOO_LARGE`.
+
+The provider cannot tell whether a project already has a roadmap. The host must check before it saves this one.
+
+## Import Northstar files
+
+`import_roadmap` turns the text of three files into a roadmap. The host reads the files, because the provider opens none. By default, they are on the `northstar-roadmap` branch.
+
+Every field is required, and any other field is an error.
+
+| Request field | Value |
+| :--- | :--- |
+| `repoPath` | The project's path |
+| `repoSlug` | `owner/name`. The marker and the registry must name the same repository. |
+| `revision` | The number that the host gives the new roadmap, from 0 |
+| `branch`, `sha` | Where the host read the files. All three must come from this commit. |
+| `marker` | The text of `.northstar/store.json` |
+| `registry` | The text of `Roadmap-Registry.md` |
+| `trajectory` | The text of `Trajectory.md`, or empty text if there is none |
+
+The result has the same format as a `load_workspace` result. This is where its values come from:
 
 | Roadmap field | Source |
 | :--- | :--- |
@@ -161,7 +195,32 @@ The host reads the files and passes in their text, the branch, the commit and th
 
 **Keep the original files too.** The contract has no place for some fields, such as rationale, risk, tags and shipped evidence.
 
-The converter refuses files that name another repository.
+Files that cannot be read, name another repository or repeat an ID get `INVALID_PARAMS`. So does a YAML list inside another list, because no registry field needs one.
+
+## Draw a panel
+
+`render_panel` lays out one screen of the saved roadmap. It changes nothing. The host draws the panel and sends a request when a person uses a control.
+
+| `view` field | Value |
+| :--- | :--- |
+| `screen` | `roadmap`, `step`, `objectives` or `ideas` |
+| `page` | The page to show, from 0. A page past the end shows the last page. |
+| `pageSize` | Rows on a page, from 1 to 16 |
+| `stepID` | The step to show. Only the `step` screen needs it. |
+
+The result has these fields:
+
+| Result field | Value |
+| :--- | :--- |
+| `panel` | The tree of rows, labels, lights, texts, buttons and choices |
+| `page`, `pageCount` | The page shown, and how many there are |
+| `actions` | The exact request for each button, and for each option of a choice |
+| `baseRevision` | The roadmap's revision |
+
+- **Add the missing fields before you send an action.** These are `repoPath`, the saved roadmap, any facts, and `actor`. Set `actor` to `human` only when a person used the control.
+- **Shipping can still be held back.** The panel has no GitHub facts, so it offers "Mark shipped" even when the linked issue is open. `verify_ship` then keeps the status.
+- **Long text is shortened.** A label holds 240 bytes and a text holds 4,000 characters. Control characters and invisible marks are removed.
+- **A very long step opens without edits,** because each edit repeats the whole step. The panel says so. This starts at about 90 KB.
 
 ## How the engine runs without Node
 
@@ -173,7 +232,9 @@ The binary holds the engine's own modules from `lib/core`. The build removes onl
 | `native/bridge.c` | Starts QuickJS with a 64 MiB memory limit and a 4 MiB stack, and loads the modules |
 | `native/roadmap-provider.mts` | Reads requests and envelopes, and applies the size limit |
 | `native/roadmap-contract.mts` | Holds the contract's types and checks every input |
-| `native/roadmap-operations.mts` | Runs the eight operations with the engine's rules |
+| `native/roadmap-operations.mts` | Runs the eleven operations with the engine's rules |
+| `native/roadmap-import.mts` | Converts Northstar files into a roadmap |
+| `native/roadmap-panel.mts` | Lays out one screen of the roadmap as a panel |
 | `native/quickjs-host.mts` | Adds numeric sorting of objective IDs, which QuickJS lacks. It refuses any other text comparison |
 
 ## Update QuickJS
@@ -195,7 +256,7 @@ To update it:
 node --test test/roadmap-provider.test.mts test/native-provider.test.mts
 ```
 
-The tests send every request type to the binary and to the engine in Node, then compare the bytes. They repeat this for 2,000 generated requests and for roadmaps close to the size limit. They also check that memory stays below 128 MiB. All test data is invented.
+`npm test` also runs the smaller import and panel tests. These two files send every request type to the binary and to the engine in Node, then compare the bytes. They repeat this for 3,000 generated requests and for roadmaps close to the size limit. They also check that memory stays below 128 MiB. All test data is invented.
 
 The native tests allow 2 seconds of CPU and 3 seconds in total. To repeat them in the host's sandbox, set `NORTHSTAR_HOST_PROFILE` to a profile file that defines `WORKER`. Keep that file outside this repository.
 

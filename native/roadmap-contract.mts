@@ -1,10 +1,10 @@
-// The types of @helms-ai/northstar-roadmap@1 version 1.1.0, and the checks for its inputs.
+// The types of @helms-ai/northstar-roadmap@1 version 1.2.0, and the checks for its inputs.
 // Every object is closed: an unknown field is an error.
 
 import { HORIZONS, STATUSES, TIERS, type NorthStarScorecardRow, type StepHorizon, type StepStatus, type StepTier } from '../lib/core/types.mts';
 
 export const ROADMAP_CONTRACT = '@helms-ai/northstar-roadmap@1' as const;
-export const ROADMAP_CONTRACT_VERSION = '1.1.0' as const;
+export const ROADMAP_CONTRACT_VERSION = '1.2.0' as const;
 
 export type Actor = 'human' | 'agent';
 export type SteerAction = 'promote' | 'defer' | 'park';
@@ -101,6 +101,35 @@ export interface RepositoryFacts {
 export interface ProjectInput {
   readonly repoPath: string;
   readonly roadmap?: Roadmap | undefined;
+}
+
+/** The text of a repository's Northstar files, which the host reads from one commit. */
+export interface ImportInput {
+  readonly repoPath: string;
+  readonly repoSlug: string;
+  /** The revision number that the host gives the imported roadmap. */
+  readonly revision: number;
+  readonly branch: string;
+  readonly sha: string;
+  /** .northstar/store.json */
+  readonly marker: string;
+  /** Roadmap-Registry.md */
+  readonly registry: string;
+  /** Trajectory.md, or empty text when the repository has none. */
+  readonly trajectory: string;
+}
+
+/** What a person decides before a project has a roadmap. No other operation changes these values. */
+export interface InitializeInput {
+  readonly repoPath: string;
+  /** owner/name, or local/folder when the project has no remote. */
+  readonly repoSlug: string;
+  /** The revision number that the host gives the new roadmap. */
+  readonly revision: number;
+  readonly vision: string;
+  readonly nonGoals: readonly string[];
+  /** The titles, in order. */
+  readonly objectives: readonly string[];
 }
 
 export interface FactsInput extends ProjectInput {
@@ -203,7 +232,68 @@ export interface Portfolio {
   readonly projects: readonly PortfolioRow[];
 }
 
+export type PanelScreen = 'roadmap' | 'step' | 'objectives' | 'ideas';
+
+export interface PanelView {
+  readonly screen: PanelScreen;
+  /** Starts at 0. A page past the end shows the last page. */
+  readonly page: number;
+  readonly pageSize: number;
+  /** The step screen needs it, and the other screens ignore it. */
+  readonly stepID?: string | undefined;
+}
+
+export interface RenderInput extends ProjectInput {
+  readonly view: PanelView;
+}
+
+export type PanelTone = 'primary' | 'secondary';
+export type PanelLight = 'ok' | 'fail' | 'busy' | 'live' | 'neutral';
+export type EmptyObject = Readonly<Record<string, never>>;
+
+export interface PanelOption {
+  readonly id: string;
+  readonly label: string;
+}
+
+/** The parts of the host's panel format that the provider uses. The host's names for unnamed values are _0 and _1. */
+export type PanelContent =
+  | { readonly column: EmptyObject }
+  | { readonly row: EmptyObject }
+  | { readonly section: { readonly _0: string } }
+  | { readonly label: { readonly _0: string; readonly _1: PanelTone } }
+  | { readonly light: { readonly _0: PanelLight; readonly _1: string } }
+  | { readonly text: { readonly _0: string } }
+  | { readonly button: { readonly _0: string } }
+  | { readonly choice: { readonly prompt: string; readonly options: readonly PanelOption[]; readonly action: string } };
+
+export interface PanelNode {
+  readonly id: string;
+  readonly content: PanelContent;
+  readonly children: readonly PanelNode[];
+}
+
+/** One request that the host can send. The host adds the project, the saved roadmap and the actor. */
+export type PanelRequest =
+  | { readonly render_panel: Pick<RenderInput, 'view'> }
+  | { readonly upsert_step: Pick<UpsertInput, 'command'> }
+  | { readonly steer_idea: Pick<SteerInput, 'ideaID' | 'action'> }
+  | { readonly verify_ship: Pick<VerifyInput, 'command'> };
+
+/** What a button does, or one option of a choice. */
+export type PanelAction = PanelRequest & { readonly control: string; readonly option?: string | undefined };
+
+export interface Panel {
+  readonly baseRevision: number;
+  readonly page: number;
+  readonly pageCount: number;
+  readonly panel: { readonly contract: 'ade/panel@0.1' | 'ade/panel@0.2' | 'ade/panel@0.4'; readonly revision: number; readonly root: PanelNode };
+  readonly actions: readonly PanelAction[];
+}
+
 export interface RoadmapOperations {
+  readonly import_roadmap: { readonly input: ImportInput; readonly result: Roadmap };
+  readonly initialize_roadmap: { readonly input: InitializeInput; readonly result: Roadmap };
   readonly load_workspace: { readonly input: ProjectInput; readonly result: Roadmap };
   readonly upsert_step: { readonly input: UpsertInput; readonly result: ChangeSet };
   readonly steer_idea: { readonly input: SteerInput; readonly result: ChangeSet };
@@ -212,6 +302,7 @@ export interface RoadmapOperations {
   readonly generate_swarm_brief: { readonly input: BriefInput; readonly result: SwarmBrief };
   readonly validate_and_sync: { readonly input: SyncInput; readonly result: SyncReceipt };
   readonly portfolio_rollup: { readonly input: PortfolioInput; readonly result: Portfolio };
+  readonly render_panel: { readonly input: RenderInput; readonly result: Panel };
 }
 export type OperationName = keyof RoadmapOperations;
 
@@ -235,6 +326,16 @@ export function isObject(value: unknown): value is JsonObject {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** Counts bytes from code points, because QuickJS has no TextEncoder. */
+export function utf8Length(text: string): number {
+  let bytes = 0;
+  for (const char of text) {
+    const point = char.codePointAt(0) ?? 0;
+    bytes += point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4;
+  }
+  return bytes;
+}
+
 /** Describes the first problem in a value, or returns null when the value is a T. */
 export interface Rule<T> {
   readonly problem: (value: unknown, path: string) => string | null;
@@ -252,6 +353,7 @@ const integer = (value: unknown, minimum: number, maximum = Infinity): boolean =
 
 const text = rule<string>('text', (value) => typeof value === 'string');
 const name = rule<string>('text that is not empty', (value) => typeof value === 'string' && value !== '');
+const slug = rule<string>('owner/name without spaces', (value) => typeof value === 'string' && /^[^/\s]+\/[^/\s]+$/.test(value));
 const flag = rule<boolean>('true or false', (value) => typeof value === 'boolean');
 const count = rule<number>('a whole number from 0', (value) => integer(value, 0));
 const score = rule<number>('a whole number from 1 to 5', (value) => integer(value, 1, 5));
@@ -327,7 +429,19 @@ const facts = object<RepositoryFacts>({
 const project = { repoPath: name };
 const actor = oneOf<Actor>(['human', 'agent']);
 
+const MAX_PAGE_SIZE = 16;
+const viewFields = object<PanelView>({
+  screen: oneOf<PanelScreen>(['roadmap', 'step', 'objectives', 'ideas']), page: count,
+  pageSize: rule<number>(`a whole number from 1 to ${MAX_PAGE_SIZE}`, (value) => integer(value, 1, MAX_PAGE_SIZE)),
+}, { stepID: name });
+const view: Rule<PanelView> = {
+  problem: (value, path) => viewFields.problem(value, path) ??
+    (isObject(value) && value['screen'] === 'step' && !Object.hasOwn(value, 'stepID') ? `${path}.stepID is missing` : null),
+};
+
 export const OPERATION_INPUTS: { readonly [K in OperationName]: Rule<RoadmapOperations[K]['input']> } = {
+  import_roadmap: object<ImportInput>({ ...project, repoSlug: name, revision: count, branch: name, sha: name, marker: text, registry: text, trajectory: text }, {}),
+  initialize_roadmap: object<InitializeInput>({ ...project, repoSlug: slug, revision: count, vision: text, nonGoals: list(name), objectives: list(name) }, {}),
   load_workspace: object<ProjectInput>(project, { roadmap }),
   upsert_step: object<UpsertInput>({ ...project, command: object<EditCommand>(plan, { id: name, ...links }) }, { roadmap, actor }),
   steer_idea: object<SteerInput>({ ...project, ideaID: name, action: oneOf(['promote', 'defer', 'park']) }, { roadmap, actor }),
@@ -338,6 +452,7 @@ export const OPERATION_INPUTS: { readonly [K in OperationName]: Rule<RoadmapOper
   generate_swarm_brief: object<BriefInput>({ ...project, focusTopic: text, horizon }, { roadmap, facts, context: text }),
   validate_and_sync: object<SyncInput>({ ...project, dryRun: flag }, { roadmap, facts }),
   portfolio_rollup: object<PortfolioInput>({ projectPaths: list(name) }, { roadmaps: list(roadmap) }),
+  render_panel: object<RenderInput>({ ...project, view }, { roadmap }),
 };
 
 export function isOperation(op: string): op is OperationName {
