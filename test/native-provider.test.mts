@@ -92,7 +92,7 @@ const REQUESTS: readonly unknown[] = [
   { ...DIRECT, schema: null }, { schema: 'unknown' },
   { ...DIRECT, id: 'é'.repeat(32_000) }, wrap({ ...DIRECT, id: '"'.repeat(15_900) }), { ...DIRECT, id: 'x'.repeat(60_000) },
   WORKER, wrap(INHERITED), wrap({ ...DIRECT, params: { repoPath: '/fixture/beta' } }), wrap({ ...DIRECT, contract: null }),
-  wrap({ ...DIRECT, op: 'upsert_step' }), wrap({ ...DIRECT, params: {} }), wrap([]), { ...WORKER, text: 'bad' }, { ...WORKER, text: 5 },
+  wrap({ ...DIRECT, op: 'upsert_step' }), wrap({ ...DIRECT, op: 'unknown' }), wrap({ ...DIRECT, params: {} }), wrap({ ...DIRECT, params: { repoPath: 5 } }), wrap([]), { ...WORKER, text: 'bad' }, { ...WORKER, text: 5 },
   { ...WORKER, id: 'bad' }, { ...WORKER, extra: true }, { ...WORKER, schema: 'workshop-worker@2' },
   ...[{ name: 'upsert_step' }, { version: '2.0.0' }, { contract: 'other@1' }, { extra: true }].map((change) => ({ ...WORKER, operation: { ...WORKER.operation, ...change } })),
   PROBE, { ...PROBE, phase: 'health' }, { ...PROBE, phase: 'other' }, { ...PROBE, nonce: 'bad' }, { ...PROBE, artifactDigest: 'A'.repeat(64) }, { ...PROBE, extra: 1 },

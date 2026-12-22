@@ -72,10 +72,29 @@ test('direct requests return the workspace, and other contract operations are de
   }
 });
 
+test('direct requests report an unknown operation and wrong parameter types', () => {
+  const failure = (request: object): unknown => {
+    const reply = send(request);
+    assert.equal(reply.exitCode, 0, JSON.stringify(request));
+    return JSON.parse(reply.output);
+  };
+  const header = { spi: '0.2', id: 'request-1', provider: 'northstar-engine', contractVersion: '1.0.0', ok: false };
+  for (const op of ['unknown', 'LOAD_WORKSPACE', 'toString', '']) {
+    assert.deepEqual(failure({ ...DIRECT, op }), {
+      ...header, error: { code: 'UNSUPPORTED_OP', message: 'This provider does not know that operation.', retryable: false },
+    }, op);
+  }
+  for (const params of [undefined, null, 5, 'text', [], {}, { repoPath: 5 }, { repoPath: null }, { repoPath: ['/fixture/alpha'] }]) {
+    assert.deepEqual(failure({ ...DIRECT, params }), {
+      ...header, error: { code: 'INVALID_PARAMS', message: 'repoPath must be a string.', retryable: false },
+    }, JSON.stringify(params));
+  }
+});
+
 test('malformed or foreign direct requests exit 64 with no output', () => {
   for (const bad of [
     {}, [], null, 'text', { schema: 'unknown' }, { ...DIRECT, contract: 'wrong' }, { ...DIRECT, contract: undefined },
-    { ...DIRECT, spi: '0.1' }, { ...DIRECT, op: 'unknown' }, { ...DIRECT, id: '' }, { ...DIRECT, params: undefined },
+    { ...DIRECT, spi: '0.1' }, { ...DIRECT, op: 5 }, { ...DIRECT, id: '' }, { ...DIRECT, op: 'unknown', id: '' },
     { ...DIRECT, params: { repoPath: '/fixture/other' } }, { ...DIRECT, params: { repoPath: 'toString' } },
   ]) assert.deepEqual(send(bad), REJECTED, JSON.stringify(bad));
   assert.deepEqual(handleProviderInput('{', IDENTITY), REJECTED);
@@ -116,7 +135,8 @@ test('unsupported worker envelopes exit 64 with no output', () => {
     { ...WRAPPED, operation: { ...operation, name: 'upsert_step' } }, { ...WRAPPED, operation: { ...operation, version: '2.0.0' } },
     { ...WRAPPED, operation: { ...operation, contract: 'other@1' } }, { ...WRAPPED, operation: { ...operation, extra: true } },
   ]) assert.deepEqual(send(bad), REJECTED, JSON.stringify(bad));
-  for (const inner of [{ ...DIRECT, op: 'upsert_step' }, { ...DIRECT, contract: 'wrong' }, { ...DIRECT, contract: null }, { ...DIRECT, params: {} }]) {
+  for (const inner of [{ ...DIRECT, op: 'upsert_step' }, { ...DIRECT, contract: 'wrong' }, { ...DIRECT, contract: null }, { ...DIRECT, op: 'unknown' },
+    { ...DIRECT, params: undefined }, { ...DIRECT, params: {} }, { ...DIRECT, params: { repoPath: 5 } }]) {
     assert.deepEqual(wrap(inner), REJECTED, JSON.stringify(inner));
   }
 });

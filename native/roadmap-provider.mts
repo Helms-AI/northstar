@@ -231,15 +231,18 @@ function accept(value: object): ProviderReply {
   return { exitCode: 0, output: JSON.stringify(value) };
 }
 
+type ProviderErrorCode = 'DENIED' | 'UNSUPPORTED_OP' | 'INVALID_PARAMS';
+
 function answerDirect(request: JsonObject): ProviderReply {
   const { spi, id, contract, op, params } = request;
   if (spi !== '0.2' || typeof id !== 'string' || id === '' || contract !== ROADMAP_CONTRACT || typeof op !== 'string') return REJECTED;
   const header = { spi, id, provider: ROADMAP_PROVIDER_ID, contractVersion: ROADMAP_CONTRACT_VERSION };
-  if (DENIED_OPERATIONS.includes(op)) {
-    return accept({ ...header, ok: false, error: { code: 'DENIED', message: 'This provider is read-only.', retryable: false } });
-  }
-  if (op !== LOAD || !isObject(params) || !isDisposablePath(params['repoPath'])) return REJECTED;
-  return accept({ ...header, ok: true, result: loadWorkspace(params['repoPath']) });
+  const fail = (code: ProviderErrorCode, message: string): ProviderReply => accept({ ...header, ok: false, error: { code, message, retryable: false } });
+  if (DENIED_OPERATIONS.includes(op)) return fail('DENIED', 'This provider is read-only.');
+  if (op !== LOAD) return fail('UNSUPPORTED_OP', 'This provider does not know that operation.');
+  const repoPath = isObject(params) ? params['repoPath'] : undefined;
+  if (typeof repoPath !== 'string') return fail('INVALID_PARAMS', 'repoPath must be a string.');
+  return isDisposablePath(repoPath) ? accept({ ...header, ok: true, result: loadWorkspace(repoPath) }) : REJECTED;
 }
 
 function answerWorker(request: JsonObject): ProviderReply {
@@ -248,7 +251,8 @@ function answerWorker(request: JsonObject): ProviderReply {
     !isObject(operation) || !hasExactKeys(operation, ['contract', 'version', 'name']) || operation['contract'] !== ROADMAP_CONTRACT ||
     operation['version'] !== ROADMAP_CONTRACT_VERSION || operation['name'] !== LOAD || typeof text !== 'string') return REJECTED;
   const inner = parseObject(text);
-  if (!inner || inner['op'] !== LOAD) return REJECTED;
+  // Worker requests report every failure with the exit code, never with an error reply.
+  if (!inner || inner['op'] !== LOAD || !isObject(inner['params']) || !isDisposablePath(inner['params']['repoPath'])) return REJECTED;
   const reply = answerDirect(Object.hasOwn(inner, 'contract') ? inner : { ...inner, contract: ROADMAP_CONTRACT });
   return reply.exitCode === 0 ? accept({ schema, id, operation, text: reply.output }) : REJECTED;
 }

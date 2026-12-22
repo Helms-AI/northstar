@@ -49,9 +49,11 @@ The process reads one JSON object, writes one reply and exits. Input and output 
 | :--- | :--- |
 | Direct SPI 0.2 `load_workspace` for `/fixture/alpha` or `/fixture/beta` | The workspace |
 | Any other contract operation sent directly | `DENIED`, because the provider is read-only |
+| An operation the contract does not have, sent directly | `UNSUPPORTED_OP` |
+| Direct `load_workspace` with a `repoPath` that is missing or not a string | `INVALID_PARAMS` |
 | The same `load_workspace` request in a `workshop-worker@1` envelope | The envelope, with the reply in `text` |
 | `workshop-lifecycle-probe@1` handshake or health | The challenge plus the build identity |
-| Anything else | Exit code 64 and no output |
+| Anything else, including every invalid `workshop-worker@1` request | Exit code 64 and no output |
 
 The contract scores impact from 1 to 5, but the engine has four levels. Low is 1, Medium is 2, High is 4 and Transformative is 5. Effort maps directly from XS (1) to XL (5).
 

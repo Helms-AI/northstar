@@ -3,6 +3,7 @@
 ## 2026-12-22
 
 - The [native roadmap provider](architecture/native-provider.md) now runs the engine's own modules in QuickJS. This replaces the Swift copy of the rules.
+- For direct requests, the provider now replies `UNSUPPORTED_OP` to an unknown operation and `INVALID_PARAMS` to a wrong `repoPath` type.
 
 ## 2026-12-21
 
