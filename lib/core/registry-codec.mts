@@ -56,6 +56,13 @@ function parseScalar(raw: string): unknown {
   return s;
 }
 
+/** No registry field holds a list inside a list. Reading each level would copy the rest of the text again. */
+function parseListItem(raw: string): unknown {
+  const item = raw.trim();
+  if (item.startsWith('[') && item.endsWith(']')) throw new Error('Roadmap-Registry.md has a list inside a list');
+  return parseScalar(item);
+}
+
 function parseInlineArray(inner: string): unknown[] {
   const items: unknown[] = [];
   let current = '';
@@ -84,13 +91,13 @@ function parseInlineArray(inner: string): unknown[] {
       continue;
     }
     if (ch === ',' && !inQuote) {
-      if (current.trim() !== '') items.push(parseScalar(current));
+      if (current.trim() !== '') items.push(parseListItem(current));
       current = '';
       continue;
     }
     current += ch;
   }
-  if (current.trim() !== '') items.push(parseScalar(current));
+  if (current.trim() !== '') items.push(parseListItem(current));
   return items;
 }
 
@@ -332,7 +339,8 @@ export function parseRegistryMarkdown(markdown: string): RoadmapRegistry {
   if (!markdown || typeof markdown !== 'string') {
     throw new Error('Roadmap-Registry.md content is empty');
   }
-  const jsonMatch = /```json\s*\n([\s\S]*?)```/i.exec(markdown);
+  // Only the rest of the fence line can be blank. Matching blank lines too is very slow on long runs of them.
+  const jsonMatch = /```json[^\S\n]*\n([\s\S]*?)```/i.exec(markdown);
   if (jsonMatch && jsonMatch[1]) {
     const parsed = JSON.parse(jsonMatch[1]) as RoadmapRegistryInput;
     const base = createEmptyRegistry(parsed.repo ?? 'owner/repo');
@@ -343,7 +351,7 @@ export function parseRegistryMarkdown(markdown: string): RoadmapRegistry {
       steps: (parsed.steps ?? []).map((s) => normalizeStep(s)),
     };
   }
-  const yamlMatch = /```ya?ml\s*\n([\s\S]*?)```/i.exec(markdown);
+  const yamlMatch = /```ya?ml[^\S\n]*\n([\s\S]*?)```/i.exec(markdown);
   if (yamlMatch && yamlMatch[1]) {
     return parseRegistryYaml(yamlMatch[1]);
   }

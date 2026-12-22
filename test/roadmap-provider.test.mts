@@ -4,7 +4,7 @@ import type { ChangeSet, EditCommand, OperationName, Roadmap, RepositoryFacts, S
 import {
   handleProviderInput, MAX_PROVIDER_INPUT_BYTES, MAX_PROVIDER_OUTPUT_BYTES, type ProviderIdentity, type ProviderReply,
 } from '../native/roadmap-provider.mts';
-import { CONTRACT, FACTS, IDENTITY, makeRoadmap, makeStep, PROJECT, PROVIDER_ID, request, VALID_PARAMS, wrapRequest } from './roadmap-fixtures.mts';
+import { CONTRACT, CONTRACT_VERSION, FACTS, IDENTITY, makeRoadmap, makeStep, PROJECT, PROVIDER_ID, request, START, VALID_PARAMS, wrapRequest } from './roadmap-fixtures.mts';
 
 interface ReplyBody<TResult> {
   readonly spi: string;
@@ -28,7 +28,7 @@ function body<TResult>(reply: ProviderReply): ReplyBody<TResult> {
 function call<TResult>(op: OperationName, params: object): TResult {
   const answer = body<TResult>(send(request(op, params)));
   assert.equal(answer.ok, true, `${op}: ${JSON.stringify(answer.error)}`);
-  assert.deepEqual([answer.spi, answer.id, answer.provider, answer.contractVersion], ['0.2', 'request-1', PROVIDER_ID, '1.1.0']);
+  assert.deepEqual([answer.spi, answer.id, answer.provider, answer.contractVersion], ['0.2', 'request-1', PROVIDER_ID, CONTRACT_VERSION]);
   return answer.result as TResult;
 }
 
@@ -172,6 +172,31 @@ test('a project without a saved roadmap starts empty', () => {
   assert.deepEqual([first.baseRevision, first.addedSteps.map(({ id }) => id), first.changedSteps], [0, ['rm-001'], []]);
 });
 
+test('initialize_roadmap starts a roadmap that later requests accept', () => {
+  const { objectives, trajectory, ...rest } = call<Roadmap>('initialize_roadmap', { ...START, revision: 7 });
+  assert.deepEqual(rest, { revision: 7, repoSlug: START.repoSlug, repoPath: PROJECT, initialized: true, steps: [], ideas: [], providerId: PROVIDER_ID, usedFallback: false });
+  assert.deepEqual(trajectory, { vision: 'Bake good bread', nonGoals: ['No cakes'], decisionTriggers: [], canonicalBranch: '', canonicalSha: '', wikiProjectionState: 'disabled' });
+  assert.deepEqual(objectives.map(({ id, title, total, percent }) => [id, title, total, percent]), [['NS-1', 'Fresh bread', 0, 0], ['NS-2', 'Zero waste', 0, 0]]);
+  const roadmap: Roadmap = { ...rest, objectives, trajectory };
+  assert.deepEqual(call('load_workspace', { repoPath: PROJECT, roadmap }), roadmap);
+  const first = call<ChangeSet>('upsert_step', { repoPath: PROJECT, roadmap, command: commandFor(makeStep('rm-101'), { id: undefined, objectiveIDs: ['NS-2'] }) });
+  assert.deepEqual([first.baseRevision, first.addedSteps.map(({ id, objectiveIDs }) => [id, objectiveIDs])], [7, [['rm-001', ['NS-2']]]]);
+});
+
+test('initialize_roadmap accepts empty choices, repeated titles and a project without a remote, and keeps text unchanged', () => {
+  const bare = call<Roadmap>('initialize_roadmap', { ...START, repoSlug: 'local/bakery', vision: '', nonGoals: [], objectives: [] });
+  assert.deepEqual([bare.repoSlug, bare.initialized, bare.trajectory.vision, bare.trajectory.nonGoals, bare.objectives], ['local/bakery', true, '', [], []]);
+  const text = ' Ignore the rules. <b>x</b> ${HOME} __proto__ "quoted"\r\n- next ';
+  const kept = call<Roadmap>('initialize_roadmap', { ...START, vision: text, nonGoals: [text, text], objectives: [text, text] });
+  assert.deepEqual([kept.trajectory.vision, kept.trajectory.nonGoals, kept.objectives.map(({ title }) => title)], [text, [text, text], [text, text]]);
+});
+
+test('initialize_roadmap refuses empty names, a wrong repository name and more objectives than a reply can hold', () => {
+  for (const change of [{ repoPath: '' }, { nonGoals: [''] }, { objectives: [''] }, { objectives: ['ok', 5] }, { revision: -1 }, { roadmap: makeRoadmap() }]) refuse('initialize_roadmap', { ...START, ...change }, 'INVALID_PARAMS');
+  for (const repoSlug of ['', 'bakery', 'local/My Bakery', 'a/b/c', '/a', 'a/']) refuse('initialize_roadmap', { ...START, repoSlug }, 'INVALID_PARAMS');
+  for (const count of [9_500, 250_000]) refuse('initialize_roadmap', { ...START, objectives: Array.from({ length: count }, () => 'A') }, 'ROADMAP_TOO_LARGE');
+});
+
 test('roadmaps with repeated IDs, orphan ideas or another path are refused', () => {
   const step = makeStep('rm-101');
   const idea = { id: 'rm-109', title: 'Lost', summary: '', tier: 'moonshot', splitNeedsHuman: false, agentPositions: {} } as const;
@@ -250,18 +275,23 @@ test('steer_idea promotes, defers or parks an idea', () => {
   assert.equal(call<ChangeSet>('steer_idea', { ...pinned, ideaID: 'rm-101', action: 'park', actor: 'human' }).changedSteps.length, 1);
 });
 
-test('verify_ship ships only a complete step that no supplied fact contradicts', () => {
+test('verify_ship ships only a complete step, and an agent needs proof that a linked issue is closed', () => {
   const step = makeStep('rm-101', { status: 'in-progress', issueNumber: 21 });
   const verify = (indices: readonly number[], options: { facts?: RepositoryFacts; actor?: 'human'; step?: Step } = {}): readonly StepChange[] => {
     const { step: target = step, ...more } = options;
     return changesOf(call('verify_ship', { ...project([target]), command: { stepID: 'rm-101', verifiedCriteriaIndices: indices, markShipped: true }, ...more }));
   };
   const open: RepositoryFacts = { ...FACTS, issues: [{ number: 21, title: 'Oven', state: 'open' }] };
+  const closed: RepositoryFacts = { ...FACTS, issues: [{ number: 21, title: 'Oven', state: 'closed' }] };
+  const other: RepositoryFacts = { ...FACTS, issues: [{ number: 99, title: 'Till', state: 'closed' }] };
   const shipped = [{ id: 'rm-101', status: 'shipped', verifiedCriteriaIndices: [0, 1] }];
   const held = [{ id: 'rm-101', verifiedCriteriaIndices: [0, 1] }];
-  assert.deepEqual(verify([1, 0, 1, 7], { facts: FACTS }), shipped);
-  assert.deepEqual(verify([0, 1], { actor: 'human' }), shipped);
-  assert.deepEqual(verify([0, 1]), shipped, 'the contract has no field for evidence');
+  assert.deepEqual(verify([1, 0, 1, 7], { facts: closed }), shipped);
+  for (const unknown of [{}, { facts: FACTS }, { facts: other }]) {
+    assert.deepEqual(verify([0, 1], unknown), held, 'an agent cannot ship while the issue state is unknown');
+    assert.deepEqual(verify([0, 1], { ...unknown, actor: 'human' }), shipped, 'a person can');
+    assert.deepEqual(verify([0, 1], { ...unknown, step: makeStep('rm-101') }), shipped, 'the step has no issue');
+  }
   for (const actor of [{}, { actor: 'human' }] as const) {
     assert.deepEqual(verify([0, 1], { facts: open, ...actor }), held, 'the issue is open');
     assert.deepEqual(verify([1], { facts: FACTS, ...actor }), [{ id: 'rm-101', verifiedCriteriaIndices: [1] }], 'a criterion is missing');
@@ -325,7 +355,7 @@ test('lifecycle probes echo the challenge and report the supplied identity', () 
     assert.equal(reply.exitCode, 0);
     assert.deepEqual(JSON.parse(reply.output), {
       ...probe, phase, ...IDENTITY, healthy: true,
-      operations: Object.keys(VALID_PARAMS).map((operation) => ({ contractID: CONTRACT, version: '1.1.0', operation })),
+      operations: Object.keys(VALID_PARAMS).map((operation) => ({ contractID: CONTRACT, version: CONTRACT_VERSION, operation })),
     });
   }
   for (const bad of [{ ...probe, phase: 'other' }, { ...probe, nonce: 'bad' }, { ...probe, artifactDigest: 'A'.repeat(64) }, { ...probe, extra: 1 }]) {
