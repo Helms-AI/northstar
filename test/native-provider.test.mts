@@ -12,7 +12,7 @@ import { buildEngineBinary, buildNativeProvider, cText, exportSources, nativeToo
 import type { Roadmap, Step } from '../native/roadmap-contract.mts';
 import { handleProviderInput, MAX_PROVIDER_INPUT_BYTES } from '../native/roadmap-provider.mts';
 import { HORIZONS, STATUSES, TIERS } from '../lib/core/types.mts';
-import { damagedFiles, FACTS, FILES, hugeFiles, IDENTITY, makeRoadmap, makeStep, PROJECT, PROVIDER_ID, registryPage, request, VALID_PARAMS, wrapRequest } from './roadmap-fixtures.mts';
+import { damagedFiles, FACTS, FILES, hugeFiles, IDENTITY, makeRoadmap, makeStep, nestedLists, PROJECT, PROVIDER_ID, registryPage, request, VALID_PARAMS, wrapRequest } from './roadmap-fixtures.mts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 /** Optional path to the host's own sandbox profile. Host configuration stays out of this repository. */
@@ -278,7 +278,7 @@ test('the embedded engine matches Node on 1,000 damaged imports', { skip }, asyn
 
 test('huge hostile imports get an answer or a refusal within the limits', { skip }, async (t) => {
   // Some characters double in size when JSON escapes them.
-  await forEachInput(Object.entries(hugeFiles(480_000)), async ([name, files]) => {
+  await forEachInput(Object.entries({ ...hugeFiles(480_000), '5,000 YAML lists': nestedLists(5_000, 'yaml'), '20,000 YAML lists': nestedLists(20_000, 'yaml') }), async ([name, files]) => {
     const input = JSON.stringify(request('import_roadmap', files));
     assert.ok(input.length < MAX_PROVIDER_INPUT_BYTES, `${name}: ${input.length}`);
     const started = performance.now();
@@ -286,6 +286,7 @@ test('huge hostile imports get an answer or a refusal within the limits', { skip
     t.diagnostic(`${name}: ${Math.round(performance.now() - started)} ms`);
     assert.deepEqual([status, stderr], [0, ''], name);
     const reply = JSON.parse(stdout);
+    if (name.endsWith('YAML lists')) assert.equal(reply.error?.code, 'INVALID_PARAMS', name);
     assert.ok(reply.ok === true || ['INVALID_PARAMS', 'ROADMAP_TOO_LARGE'].includes(reply.error.code), `${name}: ${stdout.slice(0, 200)}`);
   });
 });

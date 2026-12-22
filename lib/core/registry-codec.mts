@@ -56,6 +56,13 @@ function parseScalar(raw: string): unknown {
   return s;
 }
 
+/** No registry field holds a list inside a list. Reading each level would copy the rest of the text again. */
+function parseListItem(raw: string): unknown {
+  const item = raw.trim();
+  if (item.startsWith('[') && item.endsWith(']')) throw new Error('Roadmap-Registry.md has a list inside a list');
+  return parseScalar(item);
+}
+
 function parseInlineArray(inner: string): unknown[] {
   const items: unknown[] = [];
   let current = '';
@@ -84,13 +91,13 @@ function parseInlineArray(inner: string): unknown[] {
       continue;
     }
     if (ch === ',' && !inQuote) {
-      if (current.trim() !== '') items.push(parseScalar(current));
+      if (current.trim() !== '') items.push(parseListItem(current));
       current = '';
       continue;
     }
     current += ch;
   }
-  if (current.trim() !== '') items.push(parseScalar(current));
+  if (current.trim() !== '') items.push(parseListItem(current));
   return items;
 }
 

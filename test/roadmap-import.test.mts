@@ -4,7 +4,7 @@ import test from 'node:test';
 import { EFFORTS, IMPACTS, STORE_MARKER_FILE, type RoadmapRegistryInput } from '../lib/core/types.mts';
 import { OPERATION_INPUTS, parseInput, Refusal, type ImportInput, type Roadmap } from '../native/roadmap-contract.mts';
 import { OPERATIONS } from '../native/roadmap-operations.mts';
-import { damagedFiles, FILES, PROVIDER_ID, REGISTRY, registryPage } from './roadmap-fixtures.mts';
+import { damagedFiles, FILES, nestedLists, PROVIDER_ID, REGISTRY, registryPage } from './roadmap-fixtures.mts';
 
 const TRAJECTORY = `# Trajectory
 
@@ -121,6 +121,19 @@ test('long runs of blank text do not slow the import down', () => {
     const elapsed = performance.now() - started;
     assert.ok(elapsed < 700, `case ${index} took ${Math.round(elapsed)} ms`);
   }
+});
+
+test('a list inside a list is refused quickly, at any depth', () => {
+  assert.deepEqual(importRoadmap(nestedLists(1, 'yaml')).steps[0]?.dependsOn, []);
+  for (const levels of [2, 3, 5_000, 20_000]) {
+    const started = performance.now();
+    assert.throws(() => importRoadmap(nestedLists(levels, 'yaml')), Refusal, `${levels} levels`);
+    const elapsed = performance.now() - started;
+    assert.ok(elapsed < 200, `${levels} levels took ${Math.round(elapsed)} ms`);
+  }
+  const quoted = registryPage({ ...REGISTRY, steps: [{ id: 'rm-001', title: '[[not a list]]', exit_criteria: ['[not a list]'] }] });
+  const [step] = importRoadmap(source({ registry: quoted })).steps;
+  assert.deepEqual([step?.title, step?.exitCriteria], ['[[not a list]]', ['[not a list]']]);
 });
 
 test('damaged file text gives a valid roadmap or a refusal, and never changes built-in objects', () => {

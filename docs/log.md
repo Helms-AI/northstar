@@ -2,7 +2,7 @@
 
 ## 2026-12-22
 
-- The [native roadmap provider](architecture/native-provider.md#import-northstar-files) moves to contract version 1.2.0, which adds `import_roadmap`. Long runs of blank lines no longer slow the registry parser.
+- The [native roadmap provider](architecture/native-provider.md#import-northstar-files) moves to contract version 1.2.0, which adds `import_roadmap`. Long runs of blank lines no longer slow the registry parser. It now refuses a YAML list inside another list, because deep nesting could stop the provider.
 - The [native roadmap provider](architecture/native-provider.md#build-the-provider) takes its ID from the identity file instead of a fixed name.
 - Added a converter from Northstar files to the [native provider](architecture/native-provider.md#import-northstar-files)'s roadmap format.
 - `native/build.mts --sources` exports the [native roadmap provider](architecture/native-provider.md#build-it-inside-another-swift-package) for a host's own Swift package.

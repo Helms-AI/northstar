@@ -114,14 +114,23 @@ export function damagedFiles(count: number): readonly ImportInput[] {
   return Array.from({ length: count }, () => ({ ...FILES, registry: damage(damage(FILES.registry)), trajectory: damage(damage(FILES.trajectory)) }));
 }
 
+/** A registry with one step, whose dependencies are a list inside a list, and so on. Every list is closed. */
+export function nestedLists(levels: number, format: 'yaml' | 'json'): ImportInput {
+  const lists = '['.repeat(levels) + ']'.repeat(levels);
+  const text = format === 'yaml' ? `repo: ${FILES.repoSlug}\nsteps:\n  - id: rm-101\n    title: Light the oven\n    depends_on: ${lists}`
+    : `{"repo":"${FILES.repoSlug}","steps":[{"id":"rm-101","title":"Light the oven","depends_on":${lists}}]}`;
+  return { ...FILES, registry: `\`\`\`${format}\n${text}\n\`\`\`` };
+}
+
 /** Files that make a careless parser slow, or use up its memory or stack. */
 export function hugeFiles(size: number): Readonly<Record<string, ImportInput>> {
   const fill = (text: string): string => text.repeat(Math.floor(size / text.length));
   const yaml = (text: string): ImportInput => ({ ...FILES, registry: `\`\`\`yaml\n${text}\n\`\`\`` });
   return {
     'blank lines': { ...FILES, registry: `\`\`\`yaml${fill('\n')}` }, 'open fences': { ...FILES, registry: fill('```yaml\n') }, 'backticks': { ...FILES, registry: fill('`') },
+    'closed YAML lists': nestedLists(Math.floor(size / 3), 'yaml'), 'closed JSON lists': nestedLists(Math.floor(size / 3), 'json'),
     'nested JSON': { ...FILES, registry: `\`\`\`json\n${fill('[')}\n\`\`\`` }, 'nested YAML list': yaml(`steps: ${fill('[')}`), 'nested YAML keys': yaml(Array.from({ length: Math.floor(Math.sqrt(size)) }, (_, depth) => `${' '.repeat(depth)}a:`).join('\n')),
-    'YAML items': yaml(`steps:\n${fill('  - a\n')}`), 'commas': yaml(`steps: [${fill(',')}]`), 'quotes': yaml(`repo: ${fill('"')}`), 'colons': yaml(fill('a:')), 'comments': yaml(fill(' #')),
+    'YAML items': yaml(`steps:\n${fill('  - a\n')}`), 'flat list': yaml(`steps:\n  - id: rm-101\n    title: Long\n    depends_on: [${fill('a,')}]`), 'commas': yaml(`steps: [${fill(',')}]`), 'quotes': yaml(`repo: ${fill('"')}`), 'colons': yaml(fill('a:')), 'comments': yaml(fill(' #')),
     'spaces in a bullet': { ...FILES, trajectory: `## Non-Goals\n- a${fill(' ')}b` }, 'bullets': { ...FILES, trajectory: `## Non-Goals\n${fill('- a\n')}` },
     'headings': { ...FILES, trajectory: fill('\n## ') }, 'objectives': { ...FILES, trajectory: fill('- **NS-1 ') }, 'marker': { ...FILES, marker: fill('[') },
   };

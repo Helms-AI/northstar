@@ -174,7 +174,7 @@ The result has the same format as a `load_workspace` result. This is where its v
 
 **Keep the original files too.** The contract has no place for some fields, such as rationale, risk, tags and shipped evidence.
 
-Files that cannot be read, name another repository or repeat an ID get `INVALID_PARAMS`.
+Files that cannot be read, name another repository or repeat an ID get `INVALID_PARAMS`. So does a YAML list inside another list, because no registry field needs one.
 
 ## How the engine runs without Node
 
