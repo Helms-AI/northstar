@@ -12,7 +12,7 @@ import { buildEngineBinary, buildNativeProvider, cText, exportSources, nativeToo
 import type { Roadmap, Step } from '../native/roadmap-contract.mts';
 import { handleProviderInput, MAX_PROVIDER_INPUT_BYTES } from '../native/roadmap-provider.mts';
 import { HORIZONS, STATUSES, TIERS } from '../lib/core/types.mts';
-import { damagedFiles, FACTS, FILES, hugeFiles, IDENTITY, makeRoadmap, makeStep, nestedLists, PROJECT, PROVIDER_ID, registryPage, request, VALID_PARAMS, wrapRequest } from './roadmap-fixtures.mts';
+import { damagedFiles, FACTS, FILES, hugeFiles, IDENTITY, makeRoadmap, makeStep, nestedLists, PROJECT, PROVIDER_ID, registryPage, request, START, VALID_PARAMS, wrapRequest } from './roadmap-fixtures.mts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 /** Optional path to the host's own sandbox profile. Host configuration stays out of this repository. */
@@ -116,6 +116,7 @@ const REQUESTS: readonly unknown[] = [
   { ...DIRECT, schema: null }, { schema: 'unknown' }, { ...WORKER, text: 'bad' }, { ...WORKER, id: 'bad' }, { ...WORKER, extra: true },
   ...[{ name: 'upsert_step' }, { version: '1.0.0' }, { contract: 'other@1' }, { extra: true }].map((change) => ({ ...WORKER, operation: { ...WORKER.operation, ...change } })),
   request('import_roadmap', { ...FILES, registry: 'none' }), request('import_roadmap', { ...FILES, repoSlug: 'invented/cafe' }), request('import_roadmap', { ...FILES, trajectory: `## Non-Goals\n- a${' '.repeat(HALF)}b` }),
+  request('initialize_roadmap', { ...START, repoSlug: 'bakery' }), request('initialize_roadmap', { ...START, objectives: Array.from({ length: 5_000 }, (_, index) => `Goal ${index}`) }),
   PROBE, { ...PROBE, phase: 'health' }, { ...PROBE, phase: 'other' }, { ...PROBE, extra: 1 },
 ];
 
@@ -177,6 +178,7 @@ test('every operation handles a roadmap near the size limit within the time limi
     const change = op === 'verify_ship' ? { command: { stepID: 'rm-400', verifiedCriteriaIndices: [0, 1], markShipped: true } }
       : op === 'steer_idea' ? { ideaID: 'rm-400', roadmap: { ...roadmap, steps: roadmap.steps.map((step) => (step.id === 'rm-400' ? { ...step, status: 'idea' } : step)) } } : {};
     const large = op === 'import_roadmap' ? { ...params, registry: registryPage({ repo: FILES.repoSlug, steps: roadmap.steps.slice(0, 480).map(({ id, title, summary, dependsOn }) => ({ id, title, summary, depends_on: [...dependsOn] })) }) }
+      : op === 'initialize_roadmap' ? { ...params, vision: 'x'.repeat(950_000) }
       : op === 'portfolio_rollup' ? { ...params, roadmaps: [roadmap] } : { ...params, roadmap, ...change };
     const input = JSON.stringify(request(op, large));
     assert.ok(input.length > 0.85 * MAX_PROVIDER_INPUT_BYTES && input.length < MAX_PROVIDER_INPUT_BYTES, `${input.length}`);
@@ -242,14 +244,15 @@ function randomRequests(count: number): readonly string[] {
       generate_swarm_brief: { ...project, ...facts, focusTopic: 'crust', horizon: pick(HORIZONS) },
       validate_and_sync: { ...project, ...facts, dryRun: true },
       import_roadmap: { ...FILES, registry: registryPage({ repo: FILES.repoSlug, steps: project.roadmap.steps.map(({ id, title, tier, status, horizon, humanPin, dependsOn }) => ({ id, title, tier, status, horizon, human_pin: humanPin, depends_on: [...dependsOn] })) }) },
+      initialize_roadmap: { ...START, vision: pick(['', 'Bread']), nonGoals: some(['No cakes', ''], 3), objectives: some(goals, 2) },
       portfolio_rollup: { projectPaths: [PROJECT], roadmaps: [project.roadmap] },
     }[op];
     return JSON.stringify(request(op, params));
   });
 }
 
-test('the embedded engine matches Node on 2,000 generated requests', { skip }, async () => {
-  const requests = randomRequests(2000);
+test('the embedded engine matches Node on 2,500 generated requests', { skip }, async () => {
+  const requests = randomRequests(2500);
   const expected = requests.map((input) => handleProviderInput(input, IDENTITY).output);
   const outcomes = new Map<string, number>();
   for (const output of expected) {
@@ -291,6 +294,16 @@ test('huge hostile imports get an answer or a refusal within the limits', { skip
   });
 });
 
+test('huge hostile starts get an answer or a refusal within the limits', { skip }, async () => {
+  const many = Array.from({ length: 250_000 }, () => 'A');
+  const cases = { objectives: { objectives: many }, 'non-goals': { nonGoals: many }, slashes: { repoSlug: 'a/'.repeat(HALF - 200) }, 'long slug': { repoSlug: 'a'.repeat(950_000) }, 'escaped text': { vision: '\u0001'.repeat(170_000) } };
+  await forEachInput(Object.entries(cases), async ([name, change]) => {
+    const input = JSON.stringify(request('initialize_roadmap', { ...START, ...change }));
+    assert.ok(input.length < MAX_PROVIDER_INPUT_BYTES, `${name}: ${input.length}`);
+    assert.deepEqual(await run(input), { status: 0, stdout: handleProviderInput(input, IDENTITY).output, stderr: '' }, name);
+  });
+});
+
 function peakFootprint(binary: string, input: string): { readonly status: number | null; readonly bytes: number } {
   const { status, stderr } = spawnSync('/usr/bin/time', ['-l', binary], { input, encoding: 'utf8', maxBuffer: 1 << 26 });
   const value = (label: string): number => Number(new RegExp(`(\\d+)\\s+${label}`).exec(stderr)?.[1]);
@@ -302,7 +315,7 @@ test('memory stays below 128 MiB, even when a script tries to use more', { skip 
   for (const [name, binary, input, status] of [
     ['normal request', provider, JSON.stringify(DIRECT), 0], ['large roadmap', provider, JSON.stringify(request('load_workspace', { repoPath: PROJECT, roadmap: chain(600, 'x'.repeat(1_300)) })), 0],
     ['long chain', provider, JSON.stringify(request('validate_and_sync', { repoPath: PROJECT, roadmap: chain(2_000, ''), dryRun: true })), 0],
-    ['YAML import', provider, JSON.stringify(request('import_roadmap', hugeFiles(800_000)['YAML items'])), 0], ['deep input', provider, '['.repeat(MAX_PROVIDER_INPUT_BYTES), 0], ['wide input', provider, `{"params":[${'{},'.repeat(340_000)}1]}`, 0], ['runaway script', tool, '"fill-memory"', 70],
+    ['YAML import', provider, JSON.stringify(request('import_roadmap', hugeFiles(800_000)['YAML items'])), 0], ['many objectives', provider, JSON.stringify(request('initialize_roadmap', { ...START, objectives: Array.from({ length: 250_000 }, () => 'A') })), 0], ['deep input', provider, '['.repeat(MAX_PROVIDER_INPUT_BYTES), 0], ['wide input', provider, `{"params":[${'{},'.repeat(340_000)}1]}`, 0], ['runaway script', tool, '"fill-memory"', 70],
   ] as const) {
     const peak = peakFootprint(binary, input);
     t.diagnostic(`${name}: ${(peak.bytes / 1024 / 1024).toFixed(1)} MiB`);

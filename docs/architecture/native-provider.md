@@ -1,7 +1,7 @@
 ---
 type: Architecture
 title: Native Roadmap Provider
-description: How to build and test the self-contained, offline macOS provider that runs the nine roadmap operations.
+description: How to build and test the self-contained, offline macOS provider that runs the ten roadmap operations.
 status: draft
 tags: [architecture, spi, provider, quickjs, macos]
 generated:
@@ -12,7 +12,7 @@ stale_after: "2027-06-20T16:00:00Z"
 
 # Native Roadmap Provider
 
-`native/` builds one macOS binary that offers all nine operations of `@helms-ai/northstar-roadmap@1`, version 1.2.0. A host such as Workshop sends its saved roadmap in each request and stores what comes back. The binary opens no file, has no network and keeps nothing between requests. It is not part of the installed plugin.
+`native/` builds one macOS binary that offers all ten operations of `@helms-ai/northstar-roadmap@1`, version 1.2.0. A host such as Workshop sends its saved roadmap in each request and stores what comes back. The binary opens no file, has no network and keeps nothing between requests. It is not part of the installed plugin.
 
 ## Build the provider
 
@@ -34,7 +34,7 @@ The host's plugin owner supplies the identity file. Lifecycle replies repeat the
       "contract": "@helms-ai/northstar-roadmap@1",
       "contractVersion": "1.2.0",
       "operations": [
-        "import_roadmap", "load_workspace", "upsert_step", "steer_idea", "verify_ship",
+        "import_roadmap", "initialize_roadmap", "load_workspace", "upsert_step", "steer_idea", "verify_ship",
         "harvest_reality", "generate_swarm_brief", "validate_and_sync", "portfolio_rollup"
       ]
     }
@@ -105,6 +105,7 @@ The process reads one JSON object, writes one reply and exits. Input and output 
 | Operation | Result |
 | :--- | :--- |
 | `import_roadmap` | A new roadmap from the text of [Northstar files](#import-northstar-files), with objective scores |
+| `initialize_roadmap` | A [new roadmap](#start-a-new-roadmap) with a vision, non-goals and objectives, but no steps |
 | `load_workspace` | The saved roadmap in its saved order, with new objective scores |
 | `upsert_step`, `steer_idea`, `verify_ship` | A change set |
 | `harvest_reality` | Commits, pinned issues, steps to verify and differences from GitHub, all from the supplied facts |
@@ -120,7 +121,8 @@ The host sets `actor`. A request without it counts as an agent's.
 
 - Only a person can edit a pinned, blocked or parked step, or pin a step.
 - Only a person can set a step to shipped with `upsert_step`. Agents use `verify_ship`.
-- `verify_ship` ships a step only when every exit criterion is verified and no supplied fact shows its issue as open. Otherwise it records the criteria and keeps the status.
+- `verify_ship` ships a step only when every exit criterion is verified. Otherwise it records the criteria and keeps the status.
+- If the step has a linked issue, an agent also needs a supplied fact that shows the issue as closed. A person can ship while the issue's state is unknown, but not while it is open.
 
 ### Errors
 
@@ -140,6 +142,23 @@ An edit is refused only for a problem that it adds. Older faults in the roadmap 
 - The engine has four impact levels, but the contract scores impact from 1 to 5. Level 3 counts as Medium in the engine's analysis. Replies keep the saved number.
 - The engine needs a commit, pull request or release as evidence before it ships a step. The contract has no field for one, so `verify_ship` does not ask for it.
 - The critical path covers remaining work, so it leaves out shipped steps.
+
+## Start a new roadmap
+
+`initialize_roadmap` starts a roadmap for a project that has no Northstar files. Every field is required, and any other field is an error.
+
+| Request field | Value |
+| :--- | :--- |
+| `repoPath` | The project's path |
+| `repoSlug` | `owner/name` without spaces, or `local/folder` if the project has no remote |
+| `revision` | The number that the host gives the new roadmap, from 0 |
+| `vision` | Text, which can be empty |
+| `nonGoals` | A list of texts. The list can be empty, but its items cannot. |
+| `objectives` | A list of titles, with the same rule. They become `NS-1`, `NS-2` and so on. |
+
+The result has the same format as a `load_workspace` result, with no steps or ideas. Set the vision, non-goals and objectives here, because no other operation changes them. A list of more than 10,000 objectives gets `ROADMAP_TOO_LARGE`.
+
+The provider cannot tell whether a project already has a roadmap. The host must check before it saves this one.
 
 ## Import Northstar files
 
@@ -186,7 +205,7 @@ The binary holds the engine's own modules from `lib/core`. The build removes onl
 | `native/bridge.c` | Starts QuickJS with a 64 MiB memory limit and a 4 MiB stack, and loads the modules |
 | `native/roadmap-provider.mts` | Reads requests and envelopes, and applies the size limit |
 | `native/roadmap-contract.mts` | Holds the contract's types and checks every input |
-| `native/roadmap-operations.mts` | Runs the nine operations with the engine's rules |
+| `native/roadmap-operations.mts` | Runs the ten operations with the engine's rules |
 | `native/roadmap-import.mts` | Converts Northstar files into a roadmap |
 | `native/quickjs-host.mts` | Adds numeric sorting of objective IDs, which QuickJS lacks. It refuses any other text comparison |
 
@@ -209,7 +228,7 @@ To update it:
 node --test test/roadmap-provider.test.mts test/native-provider.test.mts
 ```
 
-The tests send every request type to the binary and to the engine in Node, then compare the bytes. They repeat this for 2,000 generated requests and for roadmaps close to the size limit. They also check that memory stays below 128 MiB. All test data is invented.
+The tests send every request type to the binary and to the engine in Node, then compare the bytes. They repeat this for 2,500 generated requests and for roadmaps close to the size limit. They also check that memory stays below 128 MiB. All test data is invented.
 
 The native tests allow 2 seconds of CPU and 3 seconds in total. To repeat them in the host's sandbox, set `NORTHSTAR_HOST_PROFILE` to a profile file that defines `WORKER`. Keep that file outside this repository.
 

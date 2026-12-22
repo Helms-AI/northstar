@@ -119,6 +119,19 @@ export interface ImportInput {
   readonly trajectory: string;
 }
 
+/** What a person decides before a project has a roadmap. No other operation changes these values. */
+export interface InitializeInput {
+  readonly repoPath: string;
+  /** owner/name, or local/folder when the project has no remote. */
+  readonly repoSlug: string;
+  /** The revision number that the host gives the new roadmap. */
+  readonly revision: number;
+  readonly vision: string;
+  readonly nonGoals: readonly string[];
+  /** The titles, in order. */
+  readonly objectives: readonly string[];
+}
+
 export interface FactsInput extends ProjectInput {
   readonly facts?: RepositoryFacts | undefined;
 }
@@ -221,6 +234,7 @@ export interface Portfolio {
 
 export interface RoadmapOperations {
   readonly import_roadmap: { readonly input: ImportInput; readonly result: Roadmap };
+  readonly initialize_roadmap: { readonly input: InitializeInput; readonly result: Roadmap };
   readonly load_workspace: { readonly input: ProjectInput; readonly result: Roadmap };
   readonly upsert_step: { readonly input: UpsertInput; readonly result: ChangeSet };
   readonly steer_idea: { readonly input: SteerInput; readonly result: ChangeSet };
@@ -269,6 +283,7 @@ const integer = (value: unknown, minimum: number, maximum = Infinity): boolean =
 
 const text = rule<string>('text', (value) => typeof value === 'string');
 const name = rule<string>('text that is not empty', (value) => typeof value === 'string' && value !== '');
+const slug = rule<string>('owner/name without spaces', (value) => typeof value === 'string' && /^[^/\s]+\/[^/\s]+$/.test(value));
 const flag = rule<boolean>('true or false', (value) => typeof value === 'boolean');
 const count = rule<number>('a whole number from 0', (value) => integer(value, 0));
 const score = rule<number>('a whole number from 1 to 5', (value) => integer(value, 1, 5));
@@ -346,6 +361,7 @@ const actor = oneOf<Actor>(['human', 'agent']);
 
 export const OPERATION_INPUTS: { readonly [K in OperationName]: Rule<RoadmapOperations[K]['input']> } = {
   import_roadmap: object<ImportInput>({ ...project, repoSlug: name, revision: count, branch: name, sha: name, marker: text, registry: text, trajectory: text }, {}),
+  initialize_roadmap: object<InitializeInput>({ ...project, repoSlug: slug, revision: count, vision: text, nonGoals: list(name), objectives: list(name) }, {}),
   load_workspace: object<ProjectInput>(project, { roadmap }),
   upsert_step: object<UpsertInput>({ ...project, command: object<EditCommand>(plan, { id: name, ...links }) }, { roadmap, actor }),
   steer_idea: object<SteerInput>({ ...project, ideaID: name, action: oneOf(['promote', 'defer', 'park']) }, { roadmap, actor }),

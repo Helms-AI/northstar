@@ -1,4 +1,4 @@
-// The nine roadmap operations. Each one takes the saved roadmap, or the files to import, and returns a result, so nothing is stored here.
+// The ten roadmap operations. Each one takes the saved roadmap, or what a new one starts from, and returns a result, so nothing is stored here.
 // The engine decides scores, order, cycles, protected steps and completion. The saved roadmap stays the source of every field.
 
 import { analyzeGraph, findCycles } from '../lib/core/dag.mts';
@@ -8,7 +8,7 @@ import {
   DEFAULT_AUTONOMY_MODE, EFFORTS, nextStepId, normalizeStep, SCHEMA_VERSION, type RoadmapRegistry, type RoadmapStep, type StepImpact,
 } from '../lib/core/types.mts';
 import {
-  OPERATION_INPUTS, parseInput, Refusal, type Actor, type BriefInput, type ChangeSet, type FactsInput, type HarvestDossier, type Idea, type ImportInput, type Issue, type Objective, type OperationName,
+  OPERATION_INPUTS, parseInput, Refusal, type Actor, type BriefInput, type ChangeSet, type FactsInput, type HarvestDossier, type Idea, type ImportInput, type InitializeInput, type Issue, type Objective, type OperationName,
   type Portfolio, type PortfolioInput, type ProjectInput, type RepositoryFacts, type Roadmap, type RoadmapOperations, type SteerInput, type Step,
   type StepChange, type SwarmBrief, type SyncInput, type SyncReceipt, type UpsertInput, type VerifyInput,
 } from './roadmap-contract.mts';
@@ -87,6 +87,20 @@ function loadWorkspace({ repoPath, roadmap: saved }: ProjectInput, providerID: s
 function importRoadmap(files: ImportInput, providerID: string): Roadmap {
   const roadmap: Roadmap = { ...readRoadmapFiles(files), providerId: providerID };
   return loadWorkspace(parseInput(OPERATION_INPUTS.load_workspace, { repoPath: files.repoPath, roadmap }), providerID);
+}
+
+/** Each objective takes more than 105 bytes of the reply, so a longer list could never fit in one. */
+const MAX_NEW_OBJECTIVES = 10_000;
+
+function initializeRoadmap({ repoPath, repoSlug, revision, vision, nonGoals, objectives }: InitializeInput, providerID: string): Roadmap {
+  if (objectives.length > MAX_NEW_OBJECTIVES) throw new Refusal('ROADMAP_TOO_LARGE', `A new roadmap can hold at most ${MAX_NEW_OBJECTIVES} objectives.`);
+  const empty = openRoadmap(repoPath, undefined);
+  const roadmap: Roadmap = {
+    ...empty, repoSlug, revision, initialized: true, trajectory: { ...empty.trajectory, vision, nonGoals },
+    objectives: objectives.map((title, index): Objective =>
+      ({ id: `NS-${index + 1}`, title, total: 0, shipped: 0, inProgress: 0, ready: 0, blocked: 0, percent: 0, health: '' })),
+  };
+  return loadWorkspace({ repoPath, roadmap }, providerID);
 }
 
 /** Asks the engine whether agents may change this step. */
@@ -171,10 +185,11 @@ function issueState({ issueNumber }: Step, facts: RepositoryFacts | undefined): 
   return facts?.issues.find(({ number }) => number === issueNumber)?.state;
 }
 
-/** Every criterion must be verified, and no supplied fact may show the issue as open. */
-function mayShip(step: Step, facts: RepositoryFacts | undefined): boolean {
+/** Every criterion must be verified. A linked issue must be closed, but a person may ship while its state is unknown. */
+function mayShip(step: Step, facts: RepositoryFacts | undefined, actor: Actor): boolean {
   const { exitCriteria, verifiedCriteriaIndices } = step;
-  return exitCriteria.length > 0 && verifiedCriteriaIndices.length === exitCriteria.length && issueState(step, facts) !== 'open';
+  const state = issueState(step, facts) ?? (step.issueNumber === undefined || actor === 'human' ? 'closed' : 'open');
+  return exitCriteria.length > 0 && verifiedCriteriaIndices.length === exitCriteria.length && state === 'closed';
 }
 
 function verifyShip({ repoPath, roadmap: saved, command, facts, actor = 'agent' }: VerifyInput): ChangeSet {
@@ -184,7 +199,7 @@ function verifyShip({ repoPath, roadmap: saved, command, facts, actor = 'agent' 
   refuseProtected(roadmap, before, actor);
   const verifiedCriteriaIndices = before.exitCriteria.map((_, index) => index).filter((index) => command.verifiedCriteriaIndices.includes(index));
   const verified: Step = { ...before, verifiedCriteriaIndices };
-  return changeStep(roadmap, before, command.markShipped && mayShip(verified, facts) ? { ...verified, status: 'shipped' } : verified);
+  return changeStep(roadmap, before, command.markShipped && mayShip(verified, facts, actor) ? { ...verified, status: 'shipped' } : verified);
 }
 
 function driftNotes({ steps }: Roadmap, facts: RepositoryFacts | undefined): readonly string[] {
@@ -277,6 +292,7 @@ function portfolioRollup({ projectPaths, roadmaps = [] }: PortfolioInput): Portf
 
 export const OPERATIONS: { readonly [K in OperationName]: (input: RoadmapOperations[K]['input'], providerID: string) => RoadmapOperations[K]['result'] } = {
   import_roadmap: importRoadmap,
+  initialize_roadmap: initializeRoadmap,
   load_workspace: loadWorkspace,
   upsert_step: upsertStep,
   steer_idea: steerIdea,

@@ -1,7 +1,7 @@
 // Invented roadmaps and requests for the native provider tests.
 import { serializeRegistryYaml } from '../lib/core/registry-codec.mts';
 import type { RoadmapRegistryInput } from '../lib/core/types.mts';
-import type { ImportInput, OperationName, RepositoryFacts, Roadmap, Step } from '../native/roadmap-contract.mts';
+import type { ImportInput, InitializeInput, OperationName, RepositoryFacts, Roadmap, Step } from '../native/roadmap-contract.mts';
 import type { ProviderIdentity } from '../native/roadmap-provider.mts';
 
 export const CONTRACT = '@helms-ai/northstar-roadmap@1';
@@ -53,6 +53,10 @@ export const FILES: ImportInput = {
   registry: registryPage(REGISTRY), trajectory: '## Ultimate Vision\n\nBake good bread\n\n- **NS-1 — Fresh:** Sell out by noon.\n',
 };
 
+export const START: InitializeInput = {
+  repoPath: PROJECT, repoSlug: 'invented/bakery', revision: 1, vision: 'Bake good bread', nonGoals: ['No cakes'], objectives: ['Fresh bread', 'Zero waste'],
+};
+
 const base = { repoPath: PROJECT, roadmap: makeRoadmap() };
 
 export const VALID_PARAMS = {
@@ -64,6 +68,7 @@ export const VALID_PARAMS = {
   generate_swarm_brief: { ...base, focusTopic: 'crust', horizon: 'now', facts: FACTS, context: 'The oven runs cold.' },
   validate_and_sync: { ...base, dryRun: true },
   import_roadmap: FILES,
+  initialize_roadmap: START,
   portfolio_rollup: { projectPaths: [PROJECT, '/invented/new-shop'], roadmaps: [base.roadmap] },
 } as const satisfies Record<OperationName, object>;
 
