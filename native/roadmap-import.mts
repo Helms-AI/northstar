@@ -5,13 +5,15 @@ import { parseRegistryMarkdown, parseTrajectoryNorthStars } from '../lib/core/re
 import { parseStoreMarker } from '../lib/core/storage.mts';
 import { EFFORTS, STORE_MARKER_FILE, type RoadmapRegistry, type RoadmapStep, type StepImpact } from '../lib/core/types.mts';
 import { OPERATION_INPUTS, parseInput, Refusal, type Idea, type Objective, type Roadmap, type Step } from './roadmap-contract.mts';
-import { OPERATIONS, ROADMAP_PROVIDER_ID } from './roadmap-operations.mts';
+import { OPERATIONS } from './roadmap-operations.mts';
 
 export interface RoadmapImport {
   readonly repoSlug: string;
   readonly repoPath: string;
   /** The revision number that the host gives the imported roadmap. */
   readonly revision: number;
+  /** The ID of the provider that the host uses for this roadmap. */
+  readonly providerID: string;
   /** Where the host found the files. */
   readonly branch: string;
   readonly sha: string;
@@ -65,7 +67,7 @@ function readRegistry(markdown: string): RoadmapRegistry {
 
 /** The host must also keep the original files. The contract has no place for some of their fields, such as rationale and risk. */
 export function importRoadmap(source: RoadmapImport): Roadmap {
-  const { repoSlug, repoPath, revision, branch, sha } = source;
+  const { repoSlug, repoPath, revision, providerID, branch, sha } = source;
   if (parseStoreMarker(source.marker)?.repo !== repoSlug) throw new Refusal('INVALID_PARAMS', `${STORE_MARKER_FILE} does not name ${repoSlug}.`);
   const registry = readRegistry(source.registry.replaceAll('\r\n', '\n'));
   if (registry.repo !== repoSlug) throw new Refusal('INVALID_PARAMS', 'The registry belongs to another repository.');
@@ -84,7 +86,7 @@ export function importRoadmap(source: RoadmapImport): Roadmap {
       canonicalBranch: branch, canonicalSha: sha, wikiProjectionState: 'unavailable',
     },
     objectives, steps: registry.steps.map(toStep), ideas: registry.steps.filter(({ status }) => status === 'idea').map(toIdea),
-    providerId: ROADMAP_PROVIDER_ID, usedFallback: false,
+    providerId: providerID, usedFallback: false,
   };
-  return OPERATIONS.load_workspace(parseInput(OPERATION_INPUTS.load_workspace, { repoPath, roadmap }));
+  return OPERATIONS.load_workspace(parseInput(OPERATION_INPUTS.load_workspace, { repoPath, roadmap }), providerID);
 }

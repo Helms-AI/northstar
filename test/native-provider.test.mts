@@ -12,7 +12,7 @@ import { buildEngineBinary, buildNativeProvider, cText, exportSources, nativeToo
 import type { Roadmap, Step } from '../native/roadmap-contract.mts';
 import { handleProviderInput, MAX_PROVIDER_INPUT_BYTES } from '../native/roadmap-provider.mts';
 import { HORIZONS, STATUSES, TIERS } from '../lib/core/types.mts';
-import { FACTS, IDENTITY, makeRoadmap, makeStep, PROJECT, request, VALID_PARAMS, wrapRequest } from './roadmap-fixtures.mts';
+import { FACTS, IDENTITY, makeRoadmap, makeStep, PROJECT, PROVIDER_ID, request, VALID_PARAMS, wrapRequest } from './roadmap-fixtures.mts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 /** Optional path to the host's own sandbox profile. Host configuration stays out of this repository. */
@@ -65,7 +65,7 @@ before(async () => {
   secondProvider = path.join(temp, 'second', 'Provider');
   [provider, tool, packaged] = await Promise.all([
     buildNativeProvider({ identity: IDENTITY, outDir: path.join(temp, 'first') }),
-    buildEngineBinary({ entry: 'test/native-tool.mts', config: '', archs: ['arm64'], output: path.join(temp, 'tool') }),
+    buildEngineBinary({ entry: 'test/native-tool.mts', config: JSON.stringify(IDENTITY), archs: ['arm64'], output: path.join(temp, 'tool') }),
     buildPackage(),
     promisify(execFile)(process.execPath, [path.join(copy, 'native/build.mts'), '--identity', identityFile, '--out', path.dirname(secondProvider)]),
   ]);
@@ -136,6 +136,8 @@ test('the exported engine text is readable, and C reads it back unchanged', () =
     exportSources({ identity: IDENTITY, outDir });
     const header = fs.readFileSync(path.join(outDir, 'NorthstarEngine/embedded.h'), 'utf8');
     assert.ok(header.includes('export function analyzeGraph(registry'));
+    assert.equal(header.split(PROVIDER_ID).length - 1, 1, 'only the identity holds the provider ID');
+    assert.ok(!header.includes('northstar-engine'));
     assert.throws(() => exportSources({ identity: IDENTITY, outDir }), /already exists/);
     assert.equal(cText('a"\\b?\n\té\u0001'), '"a\\"\\\\b\\?\\n"\n"\\té\\001"');
   } finally {
