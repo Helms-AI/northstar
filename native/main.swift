@@ -2,6 +2,11 @@
 
 import Foundation
 
+// A Swift package compiles the C code as its own module. native/build.mts uses a bridging header instead.
+#if canImport(NorthstarEngine)
+    import NorthstarEngine
+#endif
+
 // roadmap-provider.mts has the same limit and writes the refusal.
 let maximumInputBytes = 1_048_576
 let failed: Int32 = 70

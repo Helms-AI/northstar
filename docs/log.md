@@ -2,6 +2,7 @@
 
 ## 2026-12-22
 
+- `native/build.mts --sources` exports the [native roadmap provider](architecture/native-provider.md#build-it-inside-another-swift-package) for a host's own Swift package.
 - The [native roadmap provider](architecture/native-provider.md) now runs all eight roadmap operations on the roadmap that the host sends, up to 1 MB. This replaces the read-only version with invented data.
 - The [native roadmap provider](architecture/native-provider.md) now runs the engine's own modules in QuickJS. This replaces the Swift copy of the rules.
 

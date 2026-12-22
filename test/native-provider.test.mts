@@ -8,7 +8,7 @@ import test, { after, before } from 'node:test';
 import { text } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { buildEngineBinary, buildNativeProvider, nativeToolchainProblem, QUICKJS_FILES, verifyQuickJS } from '../native/build.mts';
+import { buildEngineBinary, buildNativeProvider, cText, exportSources, nativeToolchainProblem, QUICKJS_FILES, verifyQuickJS } from '../native/build.mts';
 import type { Roadmap, Step } from '../native/roadmap-contract.mts';
 import { handleProviderInput, MAX_PROVIDER_INPUT_BYTES } from '../native/roadmap-provider.mts';
 import { HORIZONS, STATUSES, TIERS } from '../lib/core/types.mts';
@@ -23,6 +23,37 @@ let temp = '';
 let provider = '';
 let secondProvider = '';
 let tool = '';
+let packaged = '';
+
+/** What a host's own Swift package needs. docs/architecture/native-provider.md shows the same file. */
+const PACKAGE = `// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+    name: "RoadmapProvider",
+    platforms: [.macOS(.v14)],
+    targets: [
+        .target(
+            name: "NorthstarEngine",
+            exclude: ["LICENSE"],
+            cSettings: [.define("NDEBUG"), .define("QUICKJS_NG_BUILD")]
+        ),
+        .executableTarget(name: "Provider", dependencies: ["NorthstarEngine"]),
+    ],
+    cLanguageStandard: .c11
+)
+`;
+
+/** Builds the exported sources the way a host does, with no unsafe flags. */
+async function buildPackage(): Promise<string> {
+  const directory = path.join(temp, 'package');
+  exportSources({ identity: IDENTITY, outDir: path.join(directory, 'Sources') });
+  fs.writeFileSync(path.join(directory, 'Package.swift'), PACKAGE);
+  const options = ['build', '-c', 'release', '--package-path', directory];
+  await promisify(execFile)('swift', options, { maxBuffer: 1 << 26 });
+  const { stdout } = await promisify(execFile)('swift', [...options, '--show-bin-path']);
+  return path.join(stdout.trim(), 'Provider');
+}
 
 before(async () => {
   if (skip) return;
@@ -32,9 +63,10 @@ before(async () => {
   const copy = path.join(temp, 'another', 'checkout');
   for (const dir of ['native', 'lib/core', 'package.json']) fs.cpSync(path.join(ROOT, dir), path.join(copy, dir), { recursive: true });
   secondProvider = path.join(temp, 'second', 'Provider');
-  [provider, tool] = await Promise.all([
+  [provider, tool, packaged] = await Promise.all([
     buildNativeProvider({ identity: IDENTITY, outDir: path.join(temp, 'first') }),
     buildEngineBinary({ entry: 'test/native-tool.mts', config: '', archs: ['arm64'], output: path.join(temp, 'tool') }),
+    buildPackage(),
     promisify(execFile)(process.execPath, [path.join(copy, 'native/build.mts'), '--identity', identityFile, '--out', path.dirname(secondProvider)]),
   ]);
 });
@@ -86,15 +118,30 @@ const REQUESTS: readonly unknown[] = [
   PROBE, { ...PROBE, phase: 'health' }, { ...PROBE, phase: 'other' }, { ...PROBE, extra: 1 },
 ];
 
-async function checkRequests(profile?: string): Promise<void> {
+async function checkRequests(profile?: string, binary = provider): Promise<void> {
   await forEachInput(REQUESTS, async (request) => {
     const input = JSON.stringify(request);
     const expected = handleProviderInput(input, IDENTITY);
-    assert.deepEqual(await run(input, profile), { status: expected.exitCode, stdout: expected.output, stderr: '' }, input.slice(0, 300));
+    assert.deepEqual(await run(input, profile, binary), { status: expected.exitCode, stdout: expected.output, stderr: '' }, input.slice(0, 300));
   });
 }
 
 test('the binary gives the same bytes as the engine in Node for every request', { skip }, () => checkRequests());
+
+test('the exported sources build as a plain Swift package that gives the same bytes', { skip }, () => checkRequests(undefined, packaged));
+
+test('the exported engine text is readable, and C reads it back unchanged', () => {
+  const outDir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'northstar-sources-')), 'out');
+  try {
+    exportSources({ identity: IDENTITY, outDir });
+    const header = fs.readFileSync(path.join(outDir, 'NorthstarEngine/embedded.h'), 'utf8');
+    assert.ok(header.includes('export function analyzeGraph(registry'));
+    assert.throws(() => exportSources({ identity: IDENTITY, outDir }), /already exists/);
+    assert.equal(cText('a"\\b?\n\té\u0001'), '"a\\"\\\\b\\?\\n"\n"\\té\\001"');
+  } finally {
+    fs.rmSync(path.dirname(outDir), { recursive: true, force: true });
+  }
+});
 
 test('the binary gives the same answers in the host sandbox', { skip: skip || (HOST_PROFILE ? false : 'Set NORTHSTAR_HOST_PROFILE to the host profile.') },
   () => checkRequests(HOST_PROFILE));
