@@ -2,22 +2,22 @@
 
 import Foundation
 
-let maximumInputBytes = 65_536
-let unsupported: Int32 = 64
+// roadmap-provider.mts has the same limit and writes the refusal.
+let maximumInputBytes = 1_048_576
 let failed: Int32 = 70
 
 do {
-    // One extra byte is enough to know that the input is too large.
+    // Keep one extra byte, which is enough to know that the input is too large. Read the rest, so the sender can finish.
     var input = Data()
-    while input.count <= maximumInputBytes,
-        let chunk = try FileHandle.standardInput.read(upToCount: maximumInputBytes + 1 - input.count), !chunk.isEmpty
-    {
-        input.append(chunk)
+    while let chunk = try FileHandle.standardInput.read(upToCount: 65_536), !chunk.isEmpty {
+        input.append(chunk.prefix(maximumInputBytes + 1 - input.count))
     }
-    // Changed bytes mean the input was not valid UTF-8.
-    guard input.count <= maximumInputBytes, Data(String(decoding: input, as: UTF8.self).utf8) == input else { exit(unsupported) }
-    let reply = input.withUnsafeBytes { bytes in
-        northstar_answer(bytes.bindMemory(to: CChar.self).baseAddress, bytes.count)
+    // Bytes that are not valid UTF-8 would change here. Send nothing instead, which the engine refuses as damaged JSON.
+    // A cut through a character only matters for input that is too large, and its replacement is never shorter.
+    var text = String(decoding: input, as: UTF8.self)
+    if input.count <= maximumInputBytes, !text.utf8.elementsEqual(input) { text = "" }
+    let reply = text.withUTF8 { bytes in
+        bytes.withMemoryRebound(to: CChar.self) { northstar_answer($0.baseAddress, $0.count) }
     }
     guard let output = reply.output else { exit(failed) }
     try FileHandle.standardOutput.write(contentsOf: Data(bytes: output, count: reply.length))
