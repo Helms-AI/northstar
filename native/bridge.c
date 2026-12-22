@@ -17,6 +17,8 @@ typedef struct {
 
 // A runaway script fails cleanly here instead of using up the machine's memory.
 static const size_t MEMORY_LIMIT = 64 * 1024 * 1024;
+// The engine follows dependencies one call per step. macOS gives the main thread 8 MB.
+static const size_t STACK_LIMIT = 4 * 1024 * 1024;
 
 static JSValue compile(JSContext *context, const char *name) {
     for (size_t i = 0; i < sizeof(embedded_modules) / sizeof(embedded_modules[0]); i++) {
@@ -77,6 +79,7 @@ NorthstarReply northstar_answer(const char *input, size_t length) {
     JSRuntime *runtime = JS_NewRuntime();
     if (!runtime) return reply;
     JS_SetMemoryLimit(runtime, MEMORY_LIMIT);
+    JS_SetMaxStackSize(runtime, STACK_LIMIT);
     JS_SetModuleLoaderFunc(runtime, NULL, load_module, NULL);
     // The process exits after one reply, so the runtime is never freed.
     JSContext *context = JS_NewContext(runtime);
