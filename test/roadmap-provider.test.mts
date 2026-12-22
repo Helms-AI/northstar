@@ -4,7 +4,7 @@ import type { ChangeSet, EditCommand, OperationName, Roadmap, RepositoryFacts, S
 import {
   handleProviderInput, MAX_PROVIDER_INPUT_BYTES, MAX_PROVIDER_OUTPUT_BYTES, type ProviderIdentity, type ProviderReply,
 } from '../native/roadmap-provider.mts';
-import { CONTRACT, FACTS, IDENTITY, makeRoadmap, makeStep, PROJECT, request, VALID_PARAMS, wrapRequest } from './roadmap-fixtures.mts';
+import { CONTRACT, FACTS, IDENTITY, makeRoadmap, makeStep, PROJECT, PROVIDER_ID, request, VALID_PARAMS, wrapRequest } from './roadmap-fixtures.mts';
 
 interface ReplyBody<TResult> {
   readonly spi: string;
@@ -28,7 +28,7 @@ function body<TResult>(reply: ProviderReply): ReplyBody<TResult> {
 function call<TResult>(op: OperationName, params: object): TResult {
   const answer = body<TResult>(send(request(op, params)));
   assert.equal(answer.ok, true, `${op}: ${JSON.stringify(answer.error)}`);
-  assert.deepEqual([answer.spi, answer.id, answer.provider, answer.contractVersion], ['0.2', 'request-1', 'northstar-engine', '1.1.0']);
+  assert.deepEqual([answer.spi, answer.id, answer.provider, answer.contractVersion], ['0.2', 'request-1', PROVIDER_ID, '1.1.0']);
   return answer.result as TResult;
 }
 
@@ -148,7 +148,7 @@ test('load_workspace keeps every saved field and order, and computes the scores'
   const saved = makeRoadmap();
   const loaded = call<Roadmap>('load_workspace', { repoPath: PROJECT, roadmap: saved });
   assert.deepEqual({ ...loaded, objectives: [], providerId: '', usedFallback: true }, { ...saved, objectives: [], providerId: '', usedFallback: true });
-  assert.deepEqual([loaded.providerId, loaded.usedFallback], ['northstar-engine', false]);
+  assert.deepEqual([loaded.providerId, loaded.usedFallback], [PROVIDER_ID, false]);
   assert.deepEqual(loaded.objectives.map(({ id, total, shipped, percent, health }) => [id, total, shipped, percent, health]), [
     ['Fresh bread', 3, 1, 33, 'On Track'], ['NS-2', 1, 0, 0, 'On Track'], ['Zero waste', 0, 0, 0, 'Unmapped'],
   ]);
@@ -331,4 +331,13 @@ test('lifecycle probes echo the challenge and report the supplied identity', () 
   for (const bad of [{ ...probe, phase: 'other' }, { ...probe, nonce: 'bad' }, { ...probe, artifactDigest: 'A'.repeat(64) }, { ...probe, extra: 1 }]) {
     assert.deepEqual(send(bad), REJECTED);
   }
+});
+
+test('the reply names the offer that matches the contract and its version', () => {
+  const [offer = assert.fail()] = IDENTITY.offers;
+  const others = [{ ...offer, id: 'other-contract', contract: 'invented/other@1' }, { ...offer, id: 'other-version', contractVersion: '9.0.0' }];
+  const input = JSON.stringify(request('load_workspace', VALID_PARAMS.load_workspace));
+  const reply = JSON.parse(handleProviderInput(input, { ...IDENTITY, offers: [...others, { ...offer, id: 'renamed' }] }).output);
+  assert.deepEqual([reply.provider, reply.result.providerId], ['renamed', 'renamed']);
+  assert.throws(() => handleProviderInput(input, { ...IDENTITY, offers: others }), /no offer/);
 });
