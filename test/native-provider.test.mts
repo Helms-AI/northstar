@@ -179,6 +179,7 @@ test('every operation handles a roadmap near the size limit within the time limi
       : op === 'steer_idea' ? { ideaID: 'rm-400', roadmap: { ...roadmap, steps: roadmap.steps.map((step) => (step.id === 'rm-400' ? { ...step, status: 'idea' } : step)) } } : {};
     const large = op === 'import_roadmap' ? { ...params, registry: registryPage({ repo: FILES.repoSlug, steps: roadmap.steps.slice(0, 480).map(({ id, title, summary, dependsOn }) => ({ id, title, summary, depends_on: [...dependsOn] })) }) }
       : op === 'initialize_roadmap' ? { ...params, vision: 'x'.repeat(950_000) }
+      : op === 'delete_step' ? { ...params, roadmap, stepID: 'rm-700' }
       : op === 'portfolio_rollup' ? { ...params, roadmaps: [roadmap] } : { ...params, roadmap, ...change };
     const input = JSON.stringify(request(op, large));
     assert.ok(input.length > 0.85 * MAX_PROVIDER_INPUT_BYTES && input.length < MAX_PROVIDER_INPUT_BYTES, `${input.length}`);
@@ -237,7 +238,9 @@ function randomRequests(count: number): readonly string[] {
     const op = pick(Object.keys(VALID_PARAMS) as (keyof typeof VALID_PARAMS)[]);
     const params = {
       load_workspace: project,
-      upsert_step: { ...project, ...actor, command: { ...plan, ...(next(4) === 0 ? {} : { id }) } },
+      upsert_step: { ...project, ...actor, command: { ...plan, ...(next(4) === 0 ? {} : { id }) }, ...(next(4) === 0 ? { deletedStepIDs: ['rm-105', 'rm-120'] } : {}) },
+      delete_step: { ...project, ...actor, stepID: id },
+      edit_trajectory: { ...project, ...actor, command: { vision: pick(['', 'Bread']), nonGoals: some(['No cakes'], 2), objectives: [...goals.slice(0, next(5)).map((id) => ({ id, title: 'Kept' })), ...some([{ title: 'New' }, { title: 'Newer' }], 2)] }, ...(next(2) ? { deletedObjectiveIDs: ['NS-7'] } : {}) },
       steer_idea: { ...project, ...actor, ideaID: project.roadmap.steps.find(({ status }) => status === 'idea')?.id ?? id, action: pick(['promote', 'defer', 'park']) },
       verify_ship: { ...project, ...actor, ...facts, command: { stepID: id, verifiedCriteriaIndices: [next(3), 0, 1], markShipped: next(3) > 0 } },
       harvest_reality: { ...project, ...facts },
@@ -252,15 +255,15 @@ function randomRequests(count: number): readonly string[] {
   });
 }
 
-test('the embedded engine matches Node on 3,000 generated requests', { skip }, async () => {
-  const requests = randomRequests(3000);
+test('the embedded engine matches Node on 3,500 generated requests', { skip }, async () => {
+  const requests = randomRequests(3500);
   const expected = requests.map((input) => handleProviderInput(input, IDENTITY).output);
   const outcomes = new Map<string, number>();
   for (const output of expected) {
     const outcome: string = JSON.parse(output).error?.code ?? 'ok';
     outcomes.set(outcome, (outcomes.get(outcome) ?? 0) + 1);
   }
-  for (const [outcome, minimum] of [['ok', 1000], ['DENIED', 50], ['DAG_CYCLE', 5], ['INVALID_PARAMS', 5], ['NOT_FOUND', 20]] as const) {
+  for (const [outcome, minimum] of [['ok', 1000], ['DENIED', 50], ['DAG_CYCLE', 5], ['INVALID_PARAMS', 5], ['NOT_FOUND', 20], ['STEP_IN_USE', 10], ['OBJECTIVE_IN_USE', 10]] as const) {
     assert.ok((outcomes.get(outcome) ?? 0) >= minimum, `${outcome}: ${outcomes.get(outcome)}`);
   }
   const starts = Array.from({ length: requests.length / 20 }, (_, index) => index * 20);
@@ -302,6 +305,32 @@ test('huge hostile starts get an answer or a refusal within the limits', { skip 
     const input = JSON.stringify(request('initialize_roadmap', { ...START, ...change }));
     assert.ok(input.length < MAX_PROVIDER_INPUT_BYTES, `${name}: ${input.length}`);
     assert.deepEqual(await run(input), { status: 0, stdout: handleProviderInput(input, IDENTITY).output, stderr: '' }, name);
+  });
+});
+
+test('huge hostile deletions and trajectory edits get the same answer as in Node within the limits', { skip }, async (t) => {
+  const { edit_trajectory: edit, delete_step: remove, upsert_step: upsert } = VALID_PARAMS;
+  const numbers = (count: number, prefix: string): string[] => Array.from({ length: count }, (_, index) => `${prefix}${index}`);
+  const change = (command: object): object => ({ ...edit, command: { ...edit.command, ...command } });
+  const small = (id: string, changes: Partial<Step>): Step => makeStep(id, { title: 'x', summary: '', exitCriteria: [], objectiveIDs: [], ...changes });
+  const steps = numbers(4_000, 'rm-1').map((id) => small(id, { dependsOn: ['rm-9'] }));
+  const cases: Readonly<Record<string, readonly [string, object]>> = {
+    'new objectives': ['edit_trajectory', change({ objectives: Array.from({ length: 70_000 }, () => ({ title: 'A' })) })],
+    'most objectives': ['edit_trajectory', change({ objectives: [...edit.command.objectives, ...Array.from({ length: 7_000 }, () => ({ title: 'A' }))] })],
+    'non-goals': ['edit_trajectory', change({ nonGoals: numbers(90_000, '') })], 'long vision': ['edit_trajectory', change({ vision: 'x'.repeat(1_000_000) })],
+    'deleted objectives': ['edit_trajectory', { ...edit, deletedObjectiveIDs: numbers(90_000, 'NS-') }], 'one long ID': ['edit_trajectory', { ...edit, deletedObjectiveIDs: [`NS-${'9'.repeat(900_000)}`] }],
+    'deleted steps': ['upsert_step', { ...upsert, deletedStepIDs: numbers(90_000, 'rm-') }],
+    // Each of these is the next free number, so the search for a free ID must stay fast.
+    'crowded numbers': ['upsert_step', { ...upsert, deletedStepIDs: ['rm-999999999999999', ...numbers(40_000, 'rm-').map((_, index) => `rm-${1e15 + index}`)] }],
+    'many dependents': ['delete_step', { ...remove, stepID: 'rm-9', roadmap: makeRoadmap({ steps: [small('rm-9', {}), ...steps], ideas: [] }) }],
+  };
+  await forEachInput(Object.entries(cases), async ([name, [op, params]]) => {
+    const input = JSON.stringify(request(op, params));
+    assert.ok(input.length < MAX_PROVIDER_INPUT_BYTES, `${name}: ${input.length}`);
+    const started = performance.now();
+    const reply = await run(input);
+    t.diagnostic(`${name}: ${Math.round(performance.now() - started)} ms, ${JSON.parse(reply.stdout || '{}').error?.code ?? 'ok'}`);
+    assert.deepEqual(reply, { status: 0, stdout: handleProviderInput(input, IDENTITY).output, stderr: '' }, name);
   });
 });
 
