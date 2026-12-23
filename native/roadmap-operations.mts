@@ -1,16 +1,16 @@
-// The eleven roadmap operations. Each one takes the saved roadmap, or what a new one starts from, and returns a result, so nothing is stored here.
+// The thirteen roadmap operations. Each one takes the saved roadmap, or what a new one starts from, and returns a result, so nothing is stored here.
 // The engine decides scores, order, cycles, protected steps and completion. The saved roadmap stays the source of every field.
 
 import { analyzeGraph, findCycles } from '../lib/core/dag.mts';
 import { buildAgentPrompts, mergeProposals } from '../lib/core/eip-orchestration.mts';
 import { validateRegistry } from '../lib/core/pipeline.mts';
 import {
-  DEFAULT_AUTONOMY_MODE, EFFORTS, nextStepId, normalizeStep, SCHEMA_VERSION, type RoadmapRegistry, type RoadmapStep, type StepImpact,
+  DEFAULT_AUTONOMY_MODE, EFFORTS, normalizeStep, SCHEMA_VERSION, type RoadmapRegistry, type RoadmapStep, type StepImpact,
 } from '../lib/core/types.mts';
 import {
-  OPERATION_INPUTS, parseInput, Refusal, type Actor, type BriefInput, type ChangeSet, type FactsInput, type HarvestDossier, type Idea, type ImportInput, type InitializeInput, type Issue, type Objective, type OperationName, type Panel,
+  OPERATION_INPUTS, parseInput, Refusal, type Actor, type BriefInput, type ChangeSet, type DeleteInput, type Deletion, type FactsInput, type HarvestDossier, type Idea, type ImportInput, type InitializeInput, type Issue, type Objective, type OperationName, type Panel,
   type Portfolio, type PortfolioInput, type ProjectInput, type RenderInput, type RepositoryFacts, type Roadmap, type RoadmapOperations, type SteerInput, type Step,
-  type StepChange, type SwarmBrief, type SyncInput, type SyncReceipt, type UpsertInput, type VerifyInput,
+  type StepChange, type SwarmBrief, type SyncInput, type SyncReceipt, type TrajectoryChange, type TrajectoryInput, type UpsertInput, type VerifyInput,
 } from './roadmap-contract.mts';
 import { readRoadmapFiles } from './roadmap-import.mts';
 import { drawPanel } from './roadmap-panel.mts';
@@ -93,13 +93,20 @@ function importRoadmap(files: ImportInput, providerID: string): Roadmap {
 /** Each objective takes more than 105 bytes of the reply, so a longer list could never fit in one. */
 const MAX_NEW_OBJECTIVES = 10_000;
 
+function refuseManyObjectives(objectives: readonly unknown[]): void {
+  if (objectives.length > MAX_NEW_OBJECTIVES) throw new Refusal('ROADMAP_TOO_LARGE', `This operation handles at most ${MAX_NEW_OBJECTIVES} objectives.`);
+}
+
+/** The engine fills in the counts. */
+const newObjective = (id: string, title: string): Objective =>
+  ({ id, title, total: 0, shipped: 0, inProgress: 0, ready: 0, blocked: 0, percent: 0, health: '' });
+
 function initializeRoadmap({ repoPath, repoSlug, revision, vision, nonGoals, objectives }: InitializeInput, providerID: string): Roadmap {
-  if (objectives.length > MAX_NEW_OBJECTIVES) throw new Refusal('ROADMAP_TOO_LARGE', `A new roadmap can hold at most ${MAX_NEW_OBJECTIVES} objectives.`);
+  refuseManyObjectives(objectives);
   const empty = openRoadmap(repoPath, undefined);
   const roadmap: Roadmap = {
     ...empty, repoSlug, revision, initialized: true, trajectory: { ...empty.trajectory, vision, nonGoals },
-    objectives: objectives.map((title, index): Objective =>
-      ({ id: `NS-${index + 1}`, title, total: 0, shipped: 0, inProgress: 0, ready: 0, blocked: 0, percent: 0, health: '' })),
+    objectives: objectives.map((title, index) => newObjective(`NS-${index + 1}`, title)),
   };
   return loadWorkspace({ repoPath, roadmap }, providerID);
 }
@@ -148,10 +155,26 @@ function changeStep({ revision }: Roadmap, before: Step, after: Step): ChangeSet
   return { baseRevision: revision, addedSteps: [], changedSteps: changed.length > 0 ? [change] : [] };
 }
 
-function upsertStep({ repoPath, roadmap: saved, command, actor = 'agent' }: UpsertInput): ChangeSet {
+/**
+ * Gives IDs whose number is one higher than every used one. It skips numbers over 15 digits, because
+ * JavaScript cannot count them exactly, and then checks that the ID is free.
+ */
+function unusedIDs(prefix: 'rm' | 'NS', digits: number, used: ReadonlySet<string>): () => string {
+  const pattern = new RegExp(`^${prefix}-0*(\\d{1,15})$`);
+  let last = 0;
+  for (const id of used) last = Math.max(last, Number(pattern.exec(id)?.[1] ?? 0));
+  return () => {
+    let id: string;
+    do id = `${prefix}-${String(++last).padStart(digits, '0')}`; while (used.has(id));
+    return id;
+  };
+}
+
+function upsertStep({ repoPath, roadmap: saved, command, actor = 'agent', deletedStepIDs = [] }: UpsertInput): ChangeSet {
   const roadmap = openRoadmap(repoPath, saved);
-  const id = command.id ?? nextStepId(roadmap.steps);
+  const id = command.id ?? unusedIDs('rm', 3, new Set([...roadmap.steps.map((step) => step.id), ...deletedStepIDs]))();
   const before = roadmap.steps.find((step) => step.id === id);
+  if (!before && deletedStepIDs.includes(id)) throw new Refusal('INVALID_PARAMS', `Step ${id} was deleted, so a new step cannot use its ID.`);
   if (before) refuseProtected(roadmap, before, actor);
   if (actor !== 'human') {
     if (command.humanPin) throw new Refusal('DENIED', 'Only a person can pin a step.');
@@ -165,6 +188,52 @@ function upsertStep({ repoPath, roadmap: saved, command, actor = 'agent' }: Upse
   };
   refuseNewProblems(roadmap, before, after);
   return before ? changeStep(roadmap, before, after) : { baseRevision: roadmap.revision, addedSteps: [after], changedSteps: [] };
+}
+
+const SHOWN_STEPS = 5;
+
+/** Names the first few steps, and counts the rest. */
+function nameSteps(steps: readonly Step[]): string {
+  const names = steps.slice(0, SHOWN_STEPS).map(({ id }) => id).join(', ');
+  return steps.length > SHOWN_STEPS ? `${names} and ${steps.length - SHOWN_STEPS} more` : names;
+}
+
+/** Opens a saved roadmap for a change that only a person can make. */
+function openForPerson(repoPath: string, saved: Roadmap | undefined, actor: Actor | undefined): Roadmap {
+  if (actor !== 'human') throw new Refusal('DENIED', 'Only a person can make this change.');
+  if (!saved) throw new Refusal('NOT_FOUND', 'The project has no saved roadmap.');
+  return openRoadmap(repoPath, saved);
+}
+
+function deleteStep({ repoPath, roadmap: saved, stepID, actor }: DeleteInput): Deletion {
+  const { revision, steps } = openForPerson(repoPath, saved, actor);
+  if (!steps.some(({ id }) => id === stepID)) throw new Refusal('NOT_FOUND', `The roadmap has no step ${stepID}.`);
+  const dependents = steps.filter(({ id, dependsOn }) => id !== stepID && dependsOn.includes(stepID));
+  if (dependents.length > 0) throw new Refusal('STEP_IN_USE', `Step ${stepID} cannot be deleted, because other steps depend on it: ${nameSteps(dependents)}.`);
+  return { baseRevision: revision, deletedStepID: stepID };
+}
+
+function editTrajectory({ repoPath, roadmap: saved, command, actor, deletedObjectiveIDs = [] }: TrajectoryInput, providerID: string): TrajectoryChange {
+  const roadmap = openForPerson(repoPath, saved, actor);
+  const { vision, nonGoals, objectives } = command;
+  refuseManyObjectives(objectives);
+  const known = new Set(roadmap.objectives.map(({ id }) => id));
+  const kept = new Set<string>();
+  for (const { id } of objectives) {
+    if (id === undefined) continue;
+    if (!known.has(id)) throw new Refusal('NOT_FOUND', `The roadmap has no objective ${id}.`);
+    if (kept.has(id)) throw new Refusal('INVALID_PARAMS', `The list repeats objective ${id}.`);
+    kept.add(id);
+  }
+  const named = new Set(roadmap.steps.flatMap(({ objectiveIDs }) => objectiveIDs));
+  const lost = roadmap.objectives.find(({ id }) => !kept.has(id) && named.has(id));
+  if (lost) {
+    const steps = roadmap.steps.filter(({ objectiveIDs }) => objectiveIDs.includes(lost.id));
+    throw new Refusal('OBJECTIVE_IN_USE', `Objective ${lost.id} cannot be removed, because steps name it: ${nameSteps(steps)}.`);
+  }
+  const nextID = unusedIDs('NS', 1, new Set([...known, ...named, ...deletedObjectiveIDs]));
+  const edited: Roadmap = { ...roadmap, objectives: objectives.map(({ id, title }) => newObjective(id ?? nextID(), title)) };
+  return { baseRevision: roadmap.revision, vision, nonGoals, objectives: loadWorkspace({ repoPath, roadmap: edited }, providerID).objectives };
 }
 
 function steerIdea({ repoPath, roadmap: saved, ideaID, action, actor = 'agent' }: SteerInput): ChangeSet {
@@ -301,6 +370,8 @@ export const OPERATIONS: { readonly [K in OperationName]: (input: RoadmapOperati
   initialize_roadmap: initializeRoadmap,
   load_workspace: loadWorkspace,
   upsert_step: upsertStep,
+  delete_step: deleteStep,
+  edit_trajectory: editTrajectory,
   steer_idea: steerIdea,
   verify_ship: verifyShip,
   harvest_reality: harvestReality,

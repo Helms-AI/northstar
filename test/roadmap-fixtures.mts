@@ -5,7 +5,7 @@ import type { ImportInput, InitializeInput, OperationName, RepositoryFacts, Road
 import type { ProviderIdentity } from '../native/roadmap-provider.mts';
 
 export const CONTRACT = '@helms-ai/northstar-roadmap@1';
-export const CONTRACT_VERSION = '1.2.0';
+export const CONTRACT_VERSION = '1.3.0';
 export const PROVIDER_ID = 'invented-provider';
 export const PROJECT = '/invented/bakery';
 
@@ -62,6 +62,8 @@ const base = { repoPath: PROJECT, roadmap: makeRoadmap() };
 export const VALID_PARAMS = {
   load_workspace: base,
   upsert_step: { ...base, command: { title: 'New', summary: '', tier: 'critical', horizon: 'now', status: 'ready', objectiveIDs: [], dependsOn: [], exitCriteria: [], humanPin: false, impact: 3, effort: 1 } },
+  delete_step: { ...base, stepID: 'rm-103', actor: 'human' },
+  edit_trajectory: { ...base, actor: 'human', command: { vision: 'Bake better bread', nonGoals: ['No cakes'], objectives: [{ id: 'NS-2', title: 'Happy guests' }, { title: 'Quiet nights' }, { id: 'Fresh bread', title: 'Fresh bread' }] } },
   steer_idea: { ...base, ideaID: 'rm-104', action: 'promote' },
   verify_ship: { ...base, command: { stepID: 'rm-103', verifiedCriteriaIndices: [0, 1], markShipped: true }, facts: FACTS },
   harvest_reality: { ...base, facts: FACTS },

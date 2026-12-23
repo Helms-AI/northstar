@@ -1,18 +1,18 @@
 ---
 type: Architecture
 title: Native Roadmap Provider
-description: How to build and test the self-contained, offline macOS provider that runs the eleven roadmap operations.
+description: How to build and test the self-contained, offline macOS provider that runs the thirteen roadmap operations.
 status: draft
 tags: [architecture, spi, provider, quickjs, macos]
 generated:
   by: northstar/0.5.7
-  at: "2026-12-22T16:00:00Z"
-stale_after: "2027-06-20T16:00:00Z"
+  at: "2026-12-23T20:00:00Z"
+stale_after: "2027-06-21T20:00:00Z"
 ---
 
 # Native Roadmap Provider
 
-`native/` builds one macOS binary that offers all eleven operations of `@helms-ai/northstar-roadmap@1`, version 1.2.0. A host such as Workshop sends its saved roadmap in each request and stores what comes back. The binary opens no file, has no network and keeps nothing between requests. It is not part of the installed plugin.
+`native/` builds one macOS binary that offers all thirteen operations of `@helms-ai/northstar-roadmap@1`, version 1.3.0. A host such as Workshop sends its saved roadmap in each request and stores what comes back. The binary opens no file, has no network and keeps nothing between requests. It is not part of the installed plugin.
 
 ## Build the provider
 
@@ -32,11 +32,11 @@ The host's plugin owner supplies the identity file. Lifecycle replies repeat the
     {
       "id": "example-provider",
       "contract": "@helms-ai/northstar-roadmap@1",
-      "contractVersion": "1.2.0",
+      "contractVersion": "1.3.0",
       "operations": [
-        "import_roadmap", "initialize_roadmap", "load_workspace", "upsert_step", "steer_idea", "verify_ship",
-        "harvest_reality", "generate_swarm_brief", "validate_and_sync", "portfolio_rollup",
-        "render_panel"
+        "import_roadmap", "initialize_roadmap", "load_workspace", "upsert_step", "delete_step",
+        "edit_trajectory", "steer_idea", "verify_ship", "harvest_reality", "generate_swarm_brief",
+        "validate_and_sync", "portfolio_rollup", "render_panel"
       ]
     }
   ]
@@ -109,19 +109,22 @@ The process reads one JSON object, writes one reply and exits. Input and output 
 | `initialize_roadmap` | A [new roadmap](#start-a-new-roadmap) with a vision, non-goals and objectives, but no steps |
 | `load_workspace` | The saved roadmap in its saved order, with new objective scores |
 | `upsert_step`, `steer_idea`, `verify_ship` | A change set |
+| `delete_step` | The ID of the [step to delete](#delete-a-step) |
+| `edit_trajectory` | The [new vision, non-goals and objectives](#edit-the-vision-non-goals-and-objectives), with objective scores |
 | `harvest_reality` | Commits, pinned issues, steps to verify and differences from GitHub, all from the supplied facts |
 | `generate_swarm_brief` | One engine prompt for each of the three agents |
 | `validate_and_sync` | The engine's checks and critical path. It never syncs, so `syncedSurfaces` is always empty |
 | `portfolio_rollup` | Step counts for each requested project |
 | `render_panel` | One screen of the roadmap, as a [panel to draw](#draw-a-panel) |
 
-A change set holds `baseRevision`, the added steps, and the changed steps. A changed step has its ID and only the fields that changed. An empty string clears a link. The host applies a change set only while `baseRevision` is still its saved revision.
+A change set holds `baseRevision`, the added steps, and the changed steps. A changed step has its ID and only the fields that changed. An empty string clears a link. The host applies a change set only while `baseRevision` is still its saved revision. The same rule covers `delete_step` and `edit_trajectory`.
 
 ### Who can edit
 
 The host sets `actor`. A request without it counts as an agent's.
 
 - Only a person can edit a pinned, blocked or parked step, or pin a step.
+- Only a person can delete a step, or edit the vision, non-goals and objectives.
 - Only a person can set a step to shipped with `upsert_step`. Agents use `verify_ship`.
 - `verify_ship` ships a step only when every exit criterion is verified. Otherwise it records the criteria and keeps the status.
 - If the step has a linked issue, an agent also needs a supplied fact that shows the issue as closed. A person can ship while the issue's state is unknown, but not while it is open.
@@ -132,10 +135,12 @@ The host sets `actor`. A request without it counts as an agent's.
 | :--- | :--- |
 | `INVALID_PARAMS` | Damaged JSON, a wrong protocol or contract, or a missing, extra or wrong field |
 | `UNSUPPORTED_OP` | The contract has no such operation |
-| `NOT_FOUND` | The roadmap has no such step or idea |
+| `NOT_FOUND` | The roadmap has no such step, idea or objective, or the change needs a saved roadmap |
 | `DENIED` | An agent tried an edit that only a person can make |
+| `STEP_IN_USE` | Another step depends on the step to delete |
+| `OBJECTIVE_IN_USE` | A step names an objective that the new list leaves out |
 | `DAG_CYCLE` | The edit would create a dependency cycle |
-| `ROADMAP_TOO_LARGE` | The request or reply is over the size limit, a dependency chain is too long, or `validate_and_sync` got more than 2,000 open steps |
+| `ROADMAP_TOO_LARGE` | The request or reply is over the size limit, a dependency chain is too long, a list has more than 10,000 objectives, or `validate_and_sync` got more than 2,000 open steps |
 
 An edit is refused only for a problem that it adds. Older faults in the roadmap never block other work.
 
@@ -158,9 +163,33 @@ An edit is refused only for a problem that it adds. Older faults in the roadmap 
 | `nonGoals` | A list of texts. The list can be empty, but its items cannot. |
 | `objectives` | A list of titles, with the same rule. They become `NS-1`, `NS-2` and so on. |
 
-The result has the same format as a `load_workspace` result, with no steps or ideas. Set the vision, non-goals and objectives here, because no other operation changes them. A list of more than 10,000 objectives gets `ROADMAP_TOO_LARGE`.
+The result has the same format as a `load_workspace` result, with no steps or ideas. Later, `edit_trajectory` can change the vision, non-goals and objectives. A list of more than 10,000 objectives gets `ROADMAP_TOO_LARGE`.
 
 The provider cannot tell whether a project already has a roadmap. The host must check before it saves this one.
+
+## Delete a step
+
+`delete_step` takes `stepID` and returns `baseRevision` and `deletedStepID`. It refuses with `STEP_IN_USE` while another step depends on the step, and names up to five of them.
+
+- **Delete the idea too.** If the saved roadmap has an idea with the same ID, the host must remove both. Otherwise every later request gets `INVALID_PARAMS`.
+- **Remember the ID.** Send every deleted ID as `deletedStepIDs` with `upsert_step`, so that a new step never gets one. The provider keeps nothing between requests.
+
+## Edit the vision, non-goals and objectives
+
+`edit_trajectory` replaces all three. Its `command` holds the complete new values.
+
+| `command` field | Value |
+| :--- | :--- |
+| `vision` | Text, which can be empty |
+| `nonGoals` | A list of texts. The list can be empty, but its items cannot. |
+| `objectives` | A list of objectives in their new order, each with a `title` |
+
+- **Keep an objective** by sending its `id`. Its title can change.
+- **Add an objective** by leaving out `id`. The provider gives it a new one.
+- **Remove an objective** by leaving it out of the list. This gets `OBJECTIVE_IN_USE` while any step names it, even a shipped step.
+- **Remember removed IDs.** Send them as `deletedObjectiveIDs`, so that a new objective never gets one.
+
+The result holds `baseRevision` and the three new values. Its objectives have the same format as in a `load_workspace` result.
 
 ## Import Northstar files
 
@@ -232,7 +261,7 @@ The binary holds the engine's own modules from `lib/core`. The build removes onl
 | `native/bridge.c` | Starts QuickJS with a 64 MiB memory limit and a 4 MiB stack, and loads the modules |
 | `native/roadmap-provider.mts` | Reads requests and envelopes, and applies the size limit |
 | `native/roadmap-contract.mts` | Holds the contract's types and checks every input |
-| `native/roadmap-operations.mts` | Runs the eleven operations with the engine's rules |
+| `native/roadmap-operations.mts` | Runs the thirteen operations with the engine's rules |
 | `native/roadmap-import.mts` | Converts Northstar files into a roadmap |
 | `native/roadmap-panel.mts` | Lays out one screen of the roadmap as a panel |
 | `native/quickjs-host.mts` | Adds numeric sorting of objective IDs, which QuickJS lacks. It refuses any other text comparison |
@@ -256,7 +285,7 @@ To update it:
 node --test test/roadmap-provider.test.mts test/native-provider.test.mts
 ```
 
-`npm test` also runs the smaller import and panel tests. These two files send every request type to the binary and to the engine in Node, then compare the bytes. They repeat this for 3,000 generated requests and for roadmaps close to the size limit. They also check that memory stays below 128 MiB. All test data is invented.
+`npm test` also runs the smaller import and panel tests. These two files send every request type to the binary and to the engine in Node, then compare the bytes. They repeat this for 3,500 generated requests and for roadmaps close to the size limit. They also check that memory stays below 128 MiB. All test data is invented.
 
 The native tests allow 2 seconds of CPU and 3 seconds in total. To repeat them in the host's sandbox, set `NORTHSTAR_HOST_PROFILE` to a profile file that defines `WORKER`. Keep that file outside this repository.
 
