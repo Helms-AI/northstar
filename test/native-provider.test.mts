@@ -319,6 +319,7 @@ test('huge hostile deletions and trajectory edits get the same answer as in Node
     'most objectives': ['edit_trajectory', change({ objectives: [...edit.command.objectives, ...Array.from({ length: 7_000 }, () => ({ title: 'A' }))] })],
     'non-goals': ['edit_trajectory', change({ nonGoals: numbers(90_000, '') })], 'long vision': ['edit_trajectory', change({ vision: 'x'.repeat(1_000_000) })],
     'deleted objectives': ['edit_trajectory', { ...edit, deletedObjectiveIDs: numbers(90_000, 'NS-') }], 'one long ID': ['edit_trajectory', { ...edit, deletedObjectiveIDs: [`NS-${'9'.repeat(900_000)}`] }],
+    'zeros in an objective ID': ['edit_trajectory', { ...edit, deletedObjectiveIDs: [`NS-${'0'.repeat(900_000)}x`] }], 'zeros in a step ID': ['upsert_step', { ...upsert, deletedStepIDs: [`rm-${'0'.repeat(900_000)}x`] }],
     'deleted steps': ['upsert_step', { ...upsert, deletedStepIDs: numbers(90_000, 'rm-') }],
     // Each of these is the next free number, so the search for a free ID must stay fast.
     'crowded numbers': ['upsert_step', { ...upsert, deletedStepIDs: ['rm-999999999999999', ...numbers(40_000, 'rm-').map((_, index) => `rm-${1e15 + index}`)] }],
