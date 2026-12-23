@@ -1,10 +1,10 @@
-// The types of @helms-ai/northstar-roadmap@1 version 1.2.0, and the checks for its inputs.
+// The types of @helms-ai/northstar-roadmap@1 version 1.3.0, and the checks for its inputs.
 // Every object is closed: an unknown field is an error.
 
 import { HORIZONS, STATUSES, TIERS, type NorthStarScorecardRow, type StepHorizon, type StepStatus, type StepTier } from '../lib/core/types.mts';
 
 export const ROADMAP_CONTRACT = '@helms-ai/northstar-roadmap@1' as const;
-export const ROADMAP_CONTRACT_VERSION = '1.2.0' as const;
+export const ROADMAP_CONTRACT_VERSION = '1.3.0' as const;
 
 export type Actor = 'human' | 'agent';
 export type SteerAction = 'promote' | 'defer' | 'park';
@@ -119,7 +119,7 @@ export interface ImportInput {
   readonly trajectory: string;
 }
 
-/** What a person decides before a project has a roadmap. No other operation changes these values. */
+/** What a person decides before a project has a roadmap. Later, edit_trajectory changes the vision, non-goals and objectives. */
 export interface InitializeInput {
   readonly repoPath: string;
   /** owner/name, or local/folder when the project has no remote. */
@@ -147,6 +147,31 @@ export interface EditCommand extends StepPlan, StepLinks {
 
 export interface UpsertInput extends EditInput {
   readonly command: EditCommand;
+  /** From the host's history. A new step never gets one of these IDs. */
+  readonly deletedStepIDs?: readonly string[] | undefined;
+}
+
+export interface DeleteInput extends EditInput {
+  readonly stepID: string;
+}
+
+/** An objective without an ID is new. */
+export interface ObjectiveEdit {
+  readonly id?: string | undefined;
+  readonly title: string;
+}
+
+/** The complete new values. A saved objective that the list leaves out is removed. */
+export interface TrajectoryCommand {
+  readonly vision: string;
+  readonly nonGoals: readonly string[];
+  readonly objectives: readonly ObjectiveEdit[];
+}
+
+export interface TrajectoryInput extends EditInput {
+  readonly command: TrajectoryCommand;
+  /** From the host's history. A new objective never gets one of these IDs. */
+  readonly deletedObjectiveIDs?: readonly string[] | undefined;
 }
 
 export interface SteerInput extends EditInput {
@@ -187,6 +212,17 @@ export interface ChangeSet {
   readonly baseRevision: number;
   readonly addedSteps: readonly Step[];
   readonly changedSteps: readonly StepChange[];
+}
+
+/** The host also removes the idea with this ID, if it saved one. */
+export interface Deletion {
+  readonly baseRevision: number;
+  readonly deletedStepID: string;
+}
+
+export interface TrajectoryChange extends Pick<Trajectory, 'vision' | 'nonGoals'> {
+  readonly baseRevision: number;
+  readonly objectives: readonly Objective[];
 }
 
 export interface HarvestDossier {
@@ -296,6 +332,8 @@ export interface RoadmapOperations {
   readonly initialize_roadmap: { readonly input: InitializeInput; readonly result: Roadmap };
   readonly load_workspace: { readonly input: ProjectInput; readonly result: Roadmap };
   readonly upsert_step: { readonly input: UpsertInput; readonly result: ChangeSet };
+  readonly delete_step: { readonly input: DeleteInput; readonly result: Deletion };
+  readonly edit_trajectory: { readonly input: TrajectoryInput; readonly result: TrajectoryChange };
   readonly steer_idea: { readonly input: SteerInput; readonly result: ChangeSet };
   readonly verify_ship: { readonly input: VerifyInput; readonly result: ChangeSet };
   readonly harvest_reality: { readonly input: FactsInput; readonly result: HarvestDossier };
@@ -306,7 +344,7 @@ export interface RoadmapOperations {
 }
 export type OperationName = keyof RoadmapOperations;
 
-export type RefusalCode = 'INVALID_PARAMS' | 'UNSUPPORTED_OP' | 'NOT_FOUND' | 'DENIED' | 'DAG_CYCLE' | 'ROADMAP_TOO_LARGE';
+export type RefusalCode = 'INVALID_PARAMS' | 'UNSUPPORTED_OP' | 'NOT_FOUND' | 'DENIED' | 'DAG_CYCLE' | 'STEP_IN_USE' | 'OBJECTIVE_IN_USE' | 'ROADMAP_TOO_LARGE';
 
 /** An expected refusal. The provider sends it as an error reply. */
 export class Refusal extends Error {
@@ -443,7 +481,11 @@ export const OPERATION_INPUTS: { readonly [K in OperationName]: Rule<RoadmapOper
   import_roadmap: object<ImportInput>({ ...project, repoSlug: name, revision: count, branch: name, sha: name, marker: text, registry: text, trajectory: text }, {}),
   initialize_roadmap: object<InitializeInput>({ ...project, repoSlug: slug, revision: count, vision: text, nonGoals: list(name), objectives: list(name) }, {}),
   load_workspace: object<ProjectInput>(project, { roadmap }),
-  upsert_step: object<UpsertInput>({ ...project, command: object<EditCommand>(plan, { id: name, ...links }) }, { roadmap, actor }),
+  upsert_step: object<UpsertInput>({ ...project, command: object<EditCommand>(plan, { id: name, ...links }) }, { roadmap, actor, deletedStepIDs: list(name) }),
+  delete_step: object<DeleteInput>({ ...project, stepID: name }, { roadmap, actor }),
+  edit_trajectory: object<TrajectoryInput>({
+    ...project, command: object<TrajectoryCommand>({ vision: text, nonGoals: list(name), objectives: list(object<ObjectiveEdit>({ title: name }, { id: name })) }, {}),
+  }, { roadmap, actor, deletedObjectiveIDs: list(name) }),
   steer_idea: object<SteerInput>({ ...project, ideaID: name, action: oneOf(['promote', 'defer', 'park']) }, { roadmap, actor }),
   verify_ship: object<VerifyInput>({
     ...project, command: object<VerifyCommand>({ stepID: name, verifiedCriteriaIndices: list(count), markShipped: flag }, {}),
