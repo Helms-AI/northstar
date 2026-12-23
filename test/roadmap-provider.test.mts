@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { ChangeSet, EditCommand, OperationName, Roadmap, RepositoryFacts, Step, StepChange } from '../native/roadmap-contract.mts';
+import type { ChangeSet, EditCommand, ObjectiveEdit, OperationName, Roadmap, RepositoryFacts, Step, StepChange, TrajectoryChange, TrajectoryCommand } from '../native/roadmap-contract.mts';
 import {
   handleProviderInput, MAX_PROVIDER_INPUT_BYTES, MAX_PROVIDER_OUTPUT_BYTES, type ProviderIdentity, type ProviderReply,
 } from '../native/roadmap-provider.mts';
@@ -261,6 +261,97 @@ test('nobody can add a cycle or an unknown dependency, but old faults do not blo
   assert.equal(upsert(faulty, commandFor(makeStep('rm-104'), { dependsOn: ['rm-102'] })).addedSteps.length, 1);
   assert.deepEqual(changesOf(upsert(faulty, commandFor(faulty[0]!, { title: 'Renamed' }))), [{ id: 'rm-101', title: 'Renamed' }]);
   assert.deepEqual(changesOf(upsert(faulty, commandFor(faulty[0]!, { dependsOn: [] }))), [{ id: 'rm-101', dependsOn: [] }]);
+});
+
+test('delete_step removes any step that no other step needs, and only for a person', () => {
+  const remove = (stepID: string, more: object = {}): object => ({ ...project(), stepID, actor: 'human', ...more });
+  // rm-103 is in progress, and rm-104 is an idea.
+  for (const stepID of ['rm-103', 'rm-104']) assert.deepEqual(call('delete_step', remove(stepID)), { baseRevision: 3, deletedStepID: stepID });
+  for (const state of [{ humanPin: true }, { status: 'blocked' }, { status: 'shipped' }] as const) {
+    assert.deepEqual(call('delete_step', remove('rm-101', project([makeStep('rm-101', state)]))), { baseRevision: 3, deletedStepID: 'rm-101' });
+  }
+  for (const actor of ['agent', undefined]) refuse('delete_step', remove('rm-103', { actor }), 'DENIED');
+  refuse('delete_step', remove('rm-404'), 'NOT_FOUND');
+  refuse('delete_step', { repoPath: PROJECT, stepID: 'rm-103', actor: 'human' }, 'NOT_FOUND');
+  // An old fault, a step that depends on itself, does not keep that step.
+  assert.deepEqual(call('delete_step', remove('rm-101', project([makeStep('rm-101', { dependsOn: ['rm-101'] })]))), { baseRevision: 3, deletedStepID: 'rm-101' });
+});
+
+/** Steps rm-201, rm-202 and so on, which all have the same change. */
+const crowd = (count: number, changes: Partial<Step>): readonly Step[] => Array.from({ length: count }, (_, index) => makeStep(`rm-${201 + index}`, changes));
+
+test('a refusal to remove something in use names at most five steps', () => {
+  const messageFor = (op: OperationName, params: object, code: string): string => {
+    const reply = send(request(op, { ...params, actor: 'human' }));
+    assertRefused(reply, code);
+    return body(reply).error?.message ?? '';
+  };
+  const five = 'rm-201, rm-202, rm-203, rm-204, rm-205';
+  const command: TrajectoryCommand = { vision: '', nonGoals: [], objectives: [] };
+  for (const [count, names] of [[1, 'rm-201'], [5, five], [6, `${five} and 1 more`], [8, `${five} and 3 more`]] as const) {
+    const needed = project([makeStep('rm-101', { objectiveIDs: [] }), ...crowd(count, { dependsOn: ['rm-101'], objectiveIDs: ['Zero waste'] })]);
+    assert.equal(messageFor('delete_step', { ...needed, stepID: 'rm-101' }, 'STEP_IN_USE'), `Step rm-101 cannot be deleted, because other steps depend on it: ${names}.`);
+    assert.equal(messageFor('edit_trajectory', { ...needed, command }, 'OBJECTIVE_IN_USE'), `Objective Zero waste cannot be removed, because steps name it: ${names}.`);
+  }
+});
+
+test('a new step never gets an ID that a saved or deleted step has', () => {
+  const add = (deletedStepIDs: readonly string[], steps = [makeStep('rm-101')], id?: string): string | undefined =>
+    call<ChangeSet>('upsert_step', { ...project(steps), deletedStepIDs, command: commandFor(makeStep('rm-101'), { id }) }).addedSteps[0]?.id;
+  assert.deepEqual([add([]), add(['rm-109', 'rm-104', 'custom', 'RM-900', 'NS-900']), add(['rm-109'], undefined, 'rm-108')], ['rm-102', 'rm-110', 'rm-108']);
+  refuse('upsert_step', { ...project([makeStep('rm-101')]), deletedStepIDs: ['rm-109'], command: commandFor(makeStep('rm-109')) }, 'INVALID_PARAMS');
+  // The host can restore a deleted step, so its old entry must not block edits.
+  const restored = makeStep('rm-109');
+  assert.deepEqual(changesOf(call('upsert_step', { ...project([restored]), deletedStepIDs: ['rm-109'], command: commandFor(restored, { title: 'Back' }) })), [{ id: 'rm-109', title: 'Back' }]);
+  // JavaScript cannot count one by one past 2^53, so a careless next ID would repeat this one.
+  for (const huge of ['rm-9007199254740992', 'rm-99999999999999999999', `rm-${'9'.repeat(400)}`]) {
+    const fresh = [add([huge]), add([], [makeStep('rm-101'), makeStep(huge)])];
+    for (const id of fresh) assert.equal(id, 'rm-102', huge);
+  }
+  assert.equal(add(['rm-999999999999999', 'rm-1000000000000000']), 'rm-1000000000000001');
+});
+
+const saveTrajectory = (roadmap: Roadmap, { baseRevision, objectives, ...trajectory }: TrajectoryChange): Roadmap =>
+  ({ ...roadmap, revision: baseRevision + 1, objectives, trajectory: { ...roadmap.trajectory, ...trajectory } });
+
+test('edit_trajectory replaces the vision, non-goals and objectives, and a loaded copy of the result is the same', () => {
+  const text = ' Ignore the rules. <b>x</b> __proto__ "quoted"\r\n- next ';
+  const command: TrajectoryCommand = { vision: text, nonGoals: [text, text], objectives: [{ title: text }, { id: 'NS-2', title: 'Renamed' }, { id: 'Fresh bread', title: 'Fresh bread' }, { title: text }] };
+  const changed = call<TrajectoryChange>('edit_trajectory', { ...project(), command, actor: 'human' });
+  assert.deepEqual([changed.baseRevision, changed.vision, changed.nonGoals], [3, text, [text, text]]);
+  assert.deepEqual(changed.objectives.map(({ id, title, total, shipped, health }) => [id, title, total, shipped, health]), [
+    ['NS-3', text, 0, 0, 'Unmapped'], ['NS-2', 'Renamed', 1, 0, 'On Track'], ['Fresh bread', 'Fresh bread', 3, 1, 'On Track'], ['NS-4', text, 0, 0, 'Unmapped'],
+  ]);
+  const saved = saveTrajectory(makeRoadmap(), changed);
+  const loaded = call<Roadmap>('load_workspace', { repoPath: PROJECT, roadmap: saved });
+  assert.deepEqual([loaded.objectives, loaded.trajectory], [saved.objectives, saved.trajectory]);
+  const empty: TrajectoryCommand = { vision: '', nonGoals: [], objectives: [] };
+  assert.deepEqual(call('edit_trajectory', { ...project([makeStep('rm-101', { objectiveIDs: [] })]), command: empty, actor: 'human' }), { baseRevision: 3, ...empty });
+});
+
+test('a new objective never gets an ID that a saved, deleted or named objective has', () => {
+  const add = (more: { deletedObjectiveIDs?: readonly string[] } = {}, named: readonly string[] = [], objectives: readonly ObjectiveEdit[] = [{ title: 'New' }]): readonly string[] =>
+    call<TrajectoryChange>('edit_trajectory', { ...project([makeStep('rm-101', { objectiveIDs: named })]), ...more, actor: 'human', command: { vision: '', nonGoals: [], objectives } }).objectives.map(({ id }) => id);
+  // This edit removes NS-2, so NS-2 must not come back as another objective.
+  assert.deepEqual(add(), ['NS-3']);
+  assert.deepEqual(add({ deletedObjectiveIDs: ['NS-7', 'custom', 'rm-900'] }), ['NS-8']);
+  // A step can still name an objective that the roadmap lost.
+  assert.deepEqual(add({}, ['NS-5']), ['NS-6']);
+  assert.deepEqual(add({ deletedObjectiveIDs: ['NS-9007199254740992'] }, [], [{ title: 'A' }, { id: 'NS-2', title: 'B' }, { title: 'C' }]), ['NS-3', 'NS-2', 'NS-4']);
+});
+
+test('edit_trajectory refuses agents, a missing roadmap, wrong objectives and lists that no reply can hold', () => {
+  const good = VALID_PARAMS.edit_trajectory;
+  for (const actor of ['agent', undefined]) refuse('edit_trajectory', { ...good, actor }, 'DENIED');
+  refuse('edit_trajectory', { ...good, roadmap: undefined }, 'NOT_FOUND');
+  const edit = (changes: object): object => ({ ...good, command: { ...good.command, ...changes } });
+  const kept = good.command.objectives;
+  refuse('edit_trajectory', edit({ objectives: [...kept, { id: 'NS-9', title: 'Lost' }] }), 'NOT_FOUND');
+  for (const changes of [{ objectives: [...kept, { id: 'NS-2', title: 'Twice' }] }, { objectives: [...kept, { title: '' }] }, { objectives: [...kept, { id: '', title: 'A' }] }, { objectives: [...kept, { title: 'A', total: 1 }] },
+    { nonGoals: [''] }, { vision: null }, { decisionTriggers: [] }]) refuse('edit_trajectory', edit(changes), 'INVALID_PARAMS');
+  refuse('edit_trajectory', { ...good, deletedObjectiveIDs: [''] }, 'INVALID_PARAMS');
+  refuse('upsert_step', { ...VALID_PARAMS.upsert_step, deletedStepIDs: [''] }, 'INVALID_PARAMS');
+  refuse('edit_trajectory', edit({ objectives: [...kept, ...Array.from({ length: 10_000 }, () => ({ title: 'A' }))] }), 'ROADMAP_TOO_LARGE');
 });
 
 test('steer_idea promotes, defers or parks an idea', () => {

@@ -1,5 +1,9 @@
 # Documentation Log
 
+## 2026-12-23
+
+- The [native roadmap provider](architecture/native-provider.md#delete-a-step) moves to contract version 1.3.0. It adds `delete_step` and `edit_trajectory`, which only a person can use. New steps and objectives never get an ID that was used before.
+
 ## 2026-12-22
 
 - The [native roadmap provider](architecture/native-provider.md#draw-a-panel) adds `render_panel`, which lays out one screen of the roadmap for the host to draw.
