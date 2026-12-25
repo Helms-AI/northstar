@@ -12,7 +12,7 @@ import { buildEngineBinary, buildNativeProvider, cText, exportSources, nativeToo
 import type { Roadmap, Step } from '../native/roadmap-contract.mts';
 import { handleProviderInput, MAX_PROVIDER_INPUT_BYTES } from '../native/roadmap-provider.mts';
 import { HORIZONS, STATUSES, TIERS } from '../lib/core/types.mts';
-import { damagedFiles, FACTS, FILES, hugeFiles, IDENTITY, makeRoadmap, makeStep, nestedLists, PROJECT, PROVIDER_ID, registryPage, request, START, VALID_PARAMS, wrapRequest } from './roadmap-fixtures.mts';
+import { damagedFiles, FACTS, FILES, hugeFiles, IDENTITY, makeFacts, makeIssue, makeRoadmap, makeStep, nestedLists, PROJECT, PROVIDER_ID, registryPage, REPO, request, START, VALID_PARAMS, wrapRequest } from './roadmap-fixtures.mts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 /** Optional path to the host's own sandbox profile. Host configuration stays out of this repository. */
@@ -157,6 +157,15 @@ function chain(length: number, summary: string): Roadmap {
   return makeRoadmap({ steps, ideas: [] });
 }
 
+/** Every step has an issue that needs changes, and the new dependencies of the last step close a loop through all of them. */
+function largeSync(length: number): object {
+  const { steps, ...rest } = chain(length, 'x'.repeat(660));
+  const linked = steps.map((step, index) => ({ ...step, issueNumber: index + 1 }));
+  const issues = linked.map(({ id, issueNumber }) => makeIssue(issueNumber, id, { blockedBy: issueNumber === 1 ? [{ repo: REPO, number: length }] : [], labels: ['roadmap:step', 'tier:moonshot', 'horizon:now'] }));
+  const synced = linked.map(({ id, issueNumber, dependsOn }) => ({ stepID: id, issue: { repo: REPO, number: issueNumber }, status: 'proposed', tier: 'critical', horizon: 'now', dependsOn }));
+  return { repoPath: PROJECT, roadmap: { ...rest, steps: linked }, facts: makeFacts(issues), synced };
+}
+
 test('broken, oversized and hostile input gets a refusal within the limits', { skip }, async () => {
   assert.equal(JSON.parse((await run(pad(MAX_PROVIDER_INPUT_BYTES))).stdout).ok, true);
   const nested = '['.repeat(HALF) + ']'.repeat(HALF);
@@ -179,6 +188,7 @@ test('every operation handles a roadmap near the size limit within the time limi
       : op === 'steer_idea' ? { ideaID: 'rm-400', roadmap: { ...roadmap, steps: roadmap.steps.map((step) => (step.id === 'rm-400' ? { ...step, status: 'idea' } : step)) } } : {};
     const large = op === 'import_roadmap' ? { ...params, registry: registryPage({ repo: FILES.repoSlug, steps: roadmap.steps.slice(0, 480).map(({ id, title, summary, dependsOn }) => ({ id, title, summary, depends_on: [...dependsOn] })) }) }
       : op === 'initialize_roadmap' ? { ...params, vision: 'x'.repeat(950_000) }
+      : op === 'plan_github_sync' ? largeSync(600)
       : op === 'delete_step' ? { ...params, roadmap, stepID: 'rm-700' }
       : op === 'portfolio_rollup' ? { ...params, roadmaps: [roadmap] } : { ...params, roadmap, ...change };
     const input = JSON.stringify(request(op, large));
@@ -234,6 +244,14 @@ function randomRequests(count: number): readonly string[] {
     const { verifiedCriteriaIndices: _verified, issueNumber: _issue, id, ...plan } = randomStep(pick(ids));
     const project = { repoPath: PROJECT, roadmap: makeRoadmap({ steps: order.map(randomStep), ideas: [] }) };
     const facts = next(3) === 0 ? {} : { facts: { ...FACTS, issues: [0, 1, 2].map((number) => ({ number, title: '', state: pick(['open', 'closed']) })) } };
+    const words = (values: readonly string[]): string => pick(['', ...values]);
+    const labels = (): string[] => ['roadmap:step', ...some(['tier:critical', 'tier:moonshot', 'horizon:now', 'horizon:later', 'status:blocked', 'bug'], 3)];
+    const github = makeFacts(project.roadmap.steps.flatMap((step, index) => (next(5) === 0 ? [] : [makeIssue(step.issueNumber ?? 50 + index, step.id, {
+      state: pick(['open', 'open', 'closed']), blockedBy: some([0, 1, 2, 3, 50, 51], 4).map((number) => ({ repo: REPO, number })),
+      ...(next(6) === 0 ? { labels: [] } : { labels: labels() }), criteria: some(['## Exit criteria'], 2),
+      item: some([{ id: 'item', values: [{ field: 'Status', value: words(['Ready', 'Blocked', 'Shipped', 'Odd']) }, { field: 'Tier', value: words(['Critical', 'Moonshot']) }, { field: 'Effort', value: words(['S', 'XL']) }] }], 1),
+    })])).filter(({ number }, index, all) => all.findIndex((issue) => issue.number === number) === index), { issuesComplete: next(2) === 0 });
+    const synced = some(project.roadmap.steps, 2).map((step) => ({ stepID: step.id, issue: { repo: REPO, number: step.issueNumber ?? 50 }, status: pick(STATUSES), tier: pick(TIERS), dependsOn: some(ids, 3) }));
     const actor = next(3) === 0 ? {} : { actor: pick(['human', 'agent']) };
     const op = pick(Object.keys(VALID_PARAMS) as (keyof typeof VALID_PARAMS)[]);
     const params = {
@@ -250,6 +268,7 @@ function randomRequests(count: number): readonly string[] {
       initialize_roadmap: { ...START, vision: pick(['', 'Bread']), nonGoals: some(['No cakes', ''], 3), objectives: some(goals, 2) },
       portfolio_rollup: { projectPaths: [PROJECT], roadmaps: [project.roadmap] },
       render_panel: { ...project, view: { screen: pick(['roadmap', 'step', 'step', 'objectives', 'ideas']), page: next(3), pageSize: 1 + next(16), stepID: id } },
+      plan_github_sync: { ...project, ...actor, facts: github, synced },
     }[op];
     return JSON.stringify(request(op, params));
   });
@@ -368,6 +387,35 @@ function peakFootprint(binary: string, input: string): { readonly status: number
   const value = (label: string): number => Number(new RegExp(`(\\d+)\\s+${label}`).exec(stderr)?.[1]);
   return { status, bytes: Math.max(value('peak memory footprint'), value('maximum resident set size')) };
 }
+
+test('hostile GitHub facts get the same answer as in Node within the limits', { skip }, async (t) => {
+  const many = <T,>(length: number, make: (index: number) => T): T[] => Array.from({ length }, (_, index) => make(index));
+  const ref = (number: number): { repo: string; number: number } => ({ repo: REPO, number });
+  const sync = (steps: readonly Step[], facts: object): object => ({ repoPath: PROJECT, roadmap: makeRoadmap({ steps, ideas: [] }), facts });
+  const linked = (count: number, changes: (index: number) => Partial<Step> = () => ({})): readonly Step[] => many(count, (index) => makeStep(`rm-${101 + index}`, { issueNumber: index + 1, ...changes(index) }));
+  const issue = makeIssue(1, 'rm-101');
+  const small = (index: number): object => ({ ...ref(index + 1), title: '', state: 'open', unread: [] });
+  const { github } = makeFacts([]);
+  const [status, ...fields] = github?.board?.fields ?? [];
+  const cases: Readonly<Record<string, object>> = {
+    'one marker on many issues': sync([makeStep('rm-101')], makeFacts(many(9_000, (index) => ({ ...ref(index + 1), title: '', state: 'open' as const, stepID: 'rm-101', unread: [] })))),
+    'many labels': sync(linked(1), makeFacts([{ ...issue, labels: many(60_000, (index) => `tier:${index}`) }])),
+    'one label many times': sync(linked(1), makeFacts([{ ...issue, labels: many(50_000, () => 'tier:moonshot') }])),
+    'many options': sync(linked(900), makeFacts(many(900, (index) => ({ ...makeIssue(index + 1, `rm-${101 + index}`), item: [{ id: 'i', values: [] }] })), { board: { id: 'b', title: '', url: 'u', fields: [...(status ? [{ ...status, options: many(6_000, (index) => ({ id: `${index}`, name: `Option ${index}` })) }] : []), ...fields] } })),
+    'all blockers in a loop': sync(linked(2_000), { ...FACTS, github: { ...github, issues: many(2_000, (index) => ({ ...small(index), blockedBy: [ref(((index + 1) % 2_000) + 1)] })) } }),
+    'every step blocks every other': sync(linked(120), { ...FACTS, github: { ...github, issues: many(120, (index) => ({ ...small(index), blockedBy: many(120, (other) => ref(other + 1)) })) } }),
+    'many dependencies': sync(linked(1, () => ({ dependsOn: many(60_000, (index) => `rm-${index + 200}`) })), makeFacts([issue])),
+    'huge criterion': sync(linked(1, () => ({ exitCriteria: ['<!-- '.repeat(80_000), ' '.repeat(100_000)] })), makeFacts([issue])),
+  };
+  await forEachInput(Object.entries(cases), async ([name, params]) => {
+    const input = JSON.stringify(request('plan_github_sync', params));
+    assert.ok(input.length < MAX_PROVIDER_INPUT_BYTES, `${name}: ${input.length}`);
+    const started = performance.now();
+    const reply = await run(input);
+    t.diagnostic(`${name}: ${Math.round(performance.now() - started)} ms, ${input.length} bytes, ${JSON.parse(reply.stdout || '{}').error?.code ?? 'ok'}`);
+    assert.deepEqual(reply, { status: 0, stdout: handleProviderInput(input, IDENTITY).output, stderr: '' }, name);
+  });
+});
 
 test('memory stays below 128 MiB, even when a script tries to use more', { skip }, (t) => {
   const limit = 128 * 1024 * 1024;

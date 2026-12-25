@@ -1,18 +1,18 @@
 ---
 type: Architecture
 title: Native Roadmap Provider
-description: How to build and test the self-contained, offline macOS provider that runs the thirteen roadmap operations.
+description: How to build and test the self-contained, offline macOS provider that runs the fourteen roadmap operations.
 status: draft
 tags: [architecture, spi, provider, quickjs, macos]
 generated:
   by: northstar/0.5.7
-  at: "2026-12-23T20:00:00Z"
-stale_after: "2027-06-21T20:00:00Z"
+  at: "2026-12-25T12:00:00Z"
+stale_after: "2027-06-23T12:00:00Z"
 ---
 
 # Native Roadmap Provider
 
-`native/` builds one macOS binary that offers all thirteen operations of `@helms-ai/northstar-roadmap@1`, version 1.3.0. A host such as Workshop sends its saved roadmap in each request and stores what comes back. The binary opens no file, has no network and keeps nothing between requests. It is not part of the installed plugin.
+`native/` builds one macOS binary that offers all fourteen operations of `@helms-ai/northstar-roadmap@1`, version 1.4.0. A host such as Workshop sends its saved roadmap in each request and stores what comes back. The binary opens no file, has no network and keeps nothing between requests. It is not part of the installed plugin.
 
 ## Build the provider
 
@@ -32,11 +32,11 @@ The host's plugin owner supplies the identity file. Lifecycle replies repeat the
     {
       "id": "example-provider",
       "contract": "@helms-ai/northstar-roadmap@1",
-      "contractVersion": "1.3.0",
+      "contractVersion": "1.4.0",
       "operations": [
         "import_roadmap", "initialize_roadmap", "load_workspace", "upsert_step", "delete_step",
         "edit_trajectory", "steer_idea", "verify_ship", "harvest_reality", "generate_swarm_brief",
-        "validate_and_sync", "portfolio_rollup", "render_panel"
+        "validate_and_sync", "portfolio_rollup", "render_panel", "plan_github_sync"
       ]
     }
   ]
@@ -116,6 +116,7 @@ The process reads one JSON object, writes one reply and exits. Input and output 
 | `validate_and_sync` | The engine's checks and critical path. It never syncs, so `syncedSurfaces` is always empty |
 | `portfolio_rollup` | Step counts for each requested project |
 | `render_panel` | One screen of the roadmap, as a [panel to draw](#draw-a-panel) |
+| `plan_github_sync` | The changes that would make the roadmap and GitHub agree, as a [plan to review](#plan-a-github-sync) |
 
 A change set holds `baseRevision`, the added steps, and the changed steps. A changed step has its ID and only the fields that changed. An empty string clears a link. The host applies a change set only while `baseRevision` is still its saved revision. The same rule covers `delete_step` and `edit_trajectory`.
 
@@ -136,7 +137,7 @@ The host sets `actor`. A request without it counts as an agent's.
 | `INVALID_PARAMS` | Damaged JSON, a wrong protocol or contract, or a missing, extra or wrong field |
 | `UNSUPPORTED_OP` | The contract has no such operation |
 | `NOT_FOUND` | The roadmap has no such step, idea or objective, or the change needs a saved roadmap |
-| `DENIED` | An agent tried an edit that only a person can make |
+| `DENIED` | An agent tried an edit, or answered a sync decision, that needs a person |
 | `STEP_IN_USE` | Another step depends on the step to delete |
 | `OBJECTIVE_IN_USE` | A step names an objective that the new list leaves out |
 | `DAG_CYCLE` | The edit would create a dependency cycle |
@@ -247,9 +248,60 @@ The result has these fields:
 | `baseRevision` | The roadmap's revision |
 
 - **Add the missing fields before you send an action.** These are `repoPath`, the saved roadmap, any facts, and `actor`. Set `actor` to `human` only when a person used the control.
-- **Shipping can still be held back.** The panel has no GitHub facts, so it offers "Mark shipped" even when the linked issue is open. `verify_ship` then keeps the status.
+- **Two actions are for the host alone.** `sync_github` opens the host's review of a new plan. `open_url` opens a page, and the host must first check that it is on `https://github.com/` and belongs to the project. No screen offers either one yet.
+- **Shipping can still be held back.** The panel accepts facts but does not use them yet, so it offers "Mark shipped" even when the linked issue is open. `verify_ship` then keeps the status.
 - **Long text is shortened.** A label holds 240 bytes and a text holds 4,000 characters. Control characters and invisible marks are removed.
 - **A very long step opens without edits,** because each edit repeats the whole step. The panel says so. This starts at about 90 KB.
+
+## Plan a GitHub sync
+
+`plan_github_sync` compares the saved roadmap with GitHub. It changes nothing. The host reads GitHub, shows the plan to a person, and makes the changes that the person approves.
+
+| Request field | Value |
+| :--- | :--- |
+| `roadmap` | The saved roadmap |
+| `facts.github` | What the host just read: issues, the chosen board and releases |
+| `synced` | What both sides had after earlier syncs. The host saves it from `agreed`. |
+| `answers`, `actor` | A person's answers to earlier decisions. They need `actor` set to `human`. |
+
+| Result field | Value |
+| :--- | :--- |
+| `changes` | Writes to GitHub, each with the expected old value and a lasting ID |
+| `updates` | What the roadmap takes from GitHub, in the format of changed steps |
+| `decisions` | Questions for a person. Neither side changes until there is an answer. |
+| `agreed` | What both sides already have, to save as `synced` |
+| `skipped` | What was left alone, and why |
+| `baseRevision`, `observedAt` | The roadmap's revision, and when the host read GitHub |
+
+### Which side wins
+
+Status, tier, horizon, effort and dependencies are compared with `synced`.
+
+- **Only one side changed:** the other side follows.
+- **Both changed, or there is no earlier value:** GitHub wins. For dependencies, the additions and removals of both sides are combined. Without an earlier value, none is removed.
+- **GitHub changed a pinned, blocked, parked or shipped step:** a person decides.
+- **GitHub shows two different new values:** a person decides. An example is a label that differs from the board.
+- **Exit criteria:** the roadmap wins. Only the text between the `northstar:criteria` markers changes. An issue without those markers keeps its text.
+
+GitHub never ships a step. A closed issue or a Shipped status is reported as `needs-evidence`, and `verify_ship` still decides. After a step ships, the plan closes its issue.
+
+### What a plan never does
+
+- It treats nothing as empty because it could not be read. Such a field is reported in `skipped`.
+- It matches a linked issue by repository and number. A step without a link finds an issue in the project's repository by its marker, and only if the issue has the `roadmap:step` label.
+- It creates an issue only when `issuesComplete` is true.
+- It removes only standard labels of the families `tier`, `horizon` and `status`. Other labels and blockers stay.
+
+### What the host must do
+
+1. **Leave out a field that it could not read,** and give the reason in `unread`. An empty list means that GitHub has no value.
+2. **Send only issues that matter:** those that a step links to and those with a step marker. A request holds about 600 steps with short texts and their issues.
+3. **Read each target again before a write.** If it already has the new value, the write is done. If the expected value is different, stop and plan again.
+4. **Write to GitHub first.** Approve a step's `changes` and `updates` together. Apply its update only after all its changes are done. Otherwise, an old value that is left on GitHub looks like a new edit, and the next plan can undo what a person changed.
+5. **Apply the updates as one edit,** and only while `baseRevision` is still the saved revision.
+6. **Read GitHub again after the writes, then plan again.** Save `agreed` from the new plan. A partly failed sync continues the same way, because a new plan holds only what is missing.
+
+Priority, dates, iterations, assignees, milestones, linked pull requests and releases are facts only. A saved step has no field for them, so the plan never changes them.
 
 ## How the engine runs without Node
 
@@ -261,7 +313,8 @@ The binary holds the engine's own modules from `lib/core`. The build removes onl
 | `native/bridge.c` | Starts QuickJS with a 64 MiB memory limit and a 4 MiB stack, and loads the modules |
 | `native/roadmap-provider.mts` | Reads requests and envelopes, and applies the size limit |
 | `native/roadmap-contract.mts` | Holds the contract's types and checks every input |
-| `native/roadmap-operations.mts` | Runs the thirteen operations with the engine's rules |
+| `native/roadmap-operations.mts` | Runs the fourteen operations with the engine's rules |
+| `native/github-sync.mts` | Compares the roadmap with GitHub and plans the changes |
 | `native/roadmap-import.mts` | Converts Northstar files into a roadmap |
 | `native/roadmap-panel.mts` | Lays out one screen of the roadmap as a panel |
 | `native/quickjs-host.mts` | Adds numeric sorting of objective IDs, which QuickJS lacks. It refuses any other text comparison |
