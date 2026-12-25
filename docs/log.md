@@ -1,5 +1,9 @@
 # Documentation Log
 
+## 2026-12-25
+
+- [Issue label sync](reference/taxonomy.md#how-issue-labels-sync) now replaces outdated standard labels, checks all issue pages and reports conflicts on pinned steps before writing.
+
 ## 2026-12-23
 
 - The [native roadmap provider](architecture/native-provider.md#delete-a-step) moves to contract version 1.3.0. It adds `delete_step` and `edit_trajectory`, which only a person can use. New steps and objectives never get an ID that was used before.

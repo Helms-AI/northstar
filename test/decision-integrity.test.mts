@@ -127,3 +127,20 @@ test('ambiguous issue labels and discussion reactions preserve steering across r
   assert.equal(result.registry.steps[0]?.tier, 'moonshot');
   assert.equal(result.registry.steps[0]?.status, 'parked');
 });
+
+test('locked steering reports one concrete difference and leaves every step field intact', () => {
+  const base = fixture({ human_pin: true, tier: 'moonshot' });
+  const result = reconcileHumanPins(base, [{
+    number: 4, body, state: 'OPEN', labels: ['tier:critical'], milestone: { title: 'Spring' },
+  }], [{ number: 3, body, reactions: { ROCKET: 1 } }]);
+  assert.deepEqual(result.pinEvents, [{
+    id, source: 'issue#4', field: 'steering_conflict', from: 'tier:moonshot', to: 'tier:critical',
+  }]);
+  assert.deepEqual(result.registry.steps, base.steps);
+});
+
+test('custom labels in managed namespaces do not create false conflicts', () => {
+  const base = fixture({ tier: 'moonshot' });
+  const result = reconcileHumanPins(base, [{ number: 4, body, state: 'OPEN', labels: ['tier:custom', 'tier:critical'] }]);
+  assert.equal(result.registry.steps[0]?.tier, 'critical');
+});
