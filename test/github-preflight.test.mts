@@ -50,10 +50,12 @@ case "$1 $2" in
   "pr list"|"release list") echo '[]' ;;
   "api repos/acme/demo/pulls/14") echo 'acme/demo' ;;
   "api repos/acme/demo/pulls/11") exit 1 ;;
-  "issue list")
+  "api repos/acme/demo/issues?state=all&per_page=100")
+    case "$*" in *--paginate*) if [ -f "$FIXTURE/pages" ]; then cat "$FIXTURE/pages"; exit 0; fi ;; esac
     if [ "$SCENARIO" = list-failed ]; then echo "Cannot list issues" >&2; exit 1; fi
-    if [ -f "$FIXTURE/issue" ]; then
-      echo '[{"number":42,"body":"<!-- roadmap-id: rm-001 -->","state":"OPEN"}]'
+    if [ -f "$FIXTURE/issues" ]; then cat "$FIXTURE/issues"
+    elif [ -f "$FIXTURE/issue" ]; then
+      echo '[{"number":42,"body":"<!-- roadmap-id: rm-001 -->","state":"OPEN","labels":[]}]'
     else
       echo '[]'
     fi ;;
@@ -63,7 +65,7 @@ case "$1 $2" in
     if [ "$SCENARIO" = missing-issue ]; then echo "unconfirmed"; exit 0; fi
     echo 42 > "$FIXTURE/issue"
     echo "${issueUrl}" ;;
-  "issue edit") echo "issue edit" >> "$FIXTURE/writes" ;;
+  "issue edit") printf "%s\\n" "$@" > "$FIXTURE/edit"; echo "issue edit" >> "$FIXTURE/writes" ;;
   "issue close") echo "issue close" >> "$FIXTURE/writes" ;;
   "project item-add")
     echo "$*" >> "$FIXTURE/writes"
@@ -406,4 +408,81 @@ test('a human decision needs the exact base, unchanged criteria and verified mer
   assert.deepEqual(f.writes(), before);
   assert.match(JSON.stringify(await sync('#14', base)), /updated-issue/);
   assert.deepEqual(f.writes().slice(-2), ['issue edit', 'issue close']);
+});
+
+function existingIssue(labels?: readonly string[]): void {
+  fs.writeFileSync('issues', JSON.stringify([{
+    number: 42, body: '<!-- roadmap-id: rm-001 -->', state: 'OPEN', labels: labels?.map(name => ({ name })),
+  }]));
+}
+
+test('sync replaces only stale managed labels and a retry sends no label edits', t => {
+  const f = fixture(t, 'free');
+  const other = ['agent:codex', 'bug', 'tier:custom', 'status:review'];
+  existingIssue([...other, 'tier:moonshot', 'horizon:later', 'roadmap:step', 'origin:swarm']);
+  const sync = f.runtime.syncAllSurfaces({ ...project, registry: f.registry });
+  assert.ok(sync.ok);
+  const edits = (flag: string): string[] => {
+    const args = fs.readFileSync('edit', 'utf8').split('\n');
+    return args.filter((_, i) => args[i - 1] === flag).sort();
+  };
+  assert.deepEqual(edits('--remove-label'), ['horizon:later', 'tier:moonshot']);
+  assert.deepEqual(edits('--add-label'), ['horizon:next', 'tier:critical']);
+  existingIssue([...other, 'tier:critical', 'horizon:next', 'roadmap:step', 'origin:swarm']);
+  const registry = parseRegistryMarkdown(git(f.remote, 'show', DEFAULT_ROADMAP_REF + ':Roadmap-Registry.md'));
+  const baseRevision = git(f.remote, 'rev-parse', DEFAULT_ROADMAP_REF);
+  assert.ok(f.runtime.syncAllSurfaces({ ...project, registry, baseRevision }).ok);
+  assert.deepEqual([...edits('--remove-label'), ...edits('--add-label')], []);
+});
+
+test('a locked label difference stops sync before either side changes', t => {
+  const f = fixture(t, 'free');
+  f.registry.steps[0]!.human_pin = true;
+  existingIssue(['tier:moonshot']);
+  const result = f.runtime.syncAllSurfaces({ ...project, registry: f.registry });
+  assert.ok(!result.ok);
+  assert.match(result.error ?? '', /rm-001.*tier:critical.*tier:moonshot/);
+  assertNoWrites(f);
+});
+
+test('unavailable issue labels stop sync before writes', t => {
+  const f = fixture(t, 'free');
+  existingIssue();
+  assert.equal(f.runtime.syncAllSurfaces({ ...project, registry: f.registry }).ok, false);
+  assertNoWrites(f);
+});
+
+test('harvest finds steering on issue 101 and sync reuses the same issue', t => {
+  const f = fixture(t, 'free');
+  assert.ok(f.runtime.syncAllSurfaces({ ...project, registry: f.registry }).ok);
+  const first = Array.from({ length: 100 }, (_, i) => ({ number: 1000 + i, body: null, state: 'OPEN', labels: [] }));
+  const last = [{ number: 42, body: '<!-- roadmap-id: rm-001 -->', state: 'OPEN', labels: [{ name: 'tier:moonshot' }] }];
+  fs.writeFileSync('pages', [JSON.stringify(first), JSON.stringify(last)].join('\n'));
+  const result = f.runtime.harvest(project);
+  assert.ok(result.ok && 'registry' in result);
+  assert.equal(result.registry.steps[0]?.tier, 'moonshot');
+  const baseRevision = git(f.remote, 'rev-parse', DEFAULT_ROADMAP_REF);
+  assert.ok(f.runtime.syncAllSurfaces({ ...project, registry: result.registry, baseRevision }).ok);
+  assert.equal(f.writes().filter(line => line === 'issue create').length, 1);
+});
+
+test('an explicit tier decision replaces the prior tier but cannot resolve unrelated locked drift', async t => {
+  const f = fixture(t, 'free');
+  f.registry.steps[0]!.human_pin = true;
+  assert.ok(f.runtime.syncAllSurfaces({ ...project, registry: f.registry }).ok);
+  const base = git(f.remote, 'rev-parse', DEFAULT_ROADMAP_REF);
+  const decide = () => handleRpc({
+    jsonrpc: '2.0', id: 2, method: 'tools/call',
+    params: { name: 'northstar_step_upsert', arguments: {
+      step: { id: 'rm-001', tier: 'very-important' },
+      base_revision: base, sync: true, project_number: 'none', allow_partial: true,
+    } },
+  }, { runtime: f.runtime });
+  const before = f.writes();
+  existingIssue(['tier:critical', 'horizon:later']);
+  assert.match(JSON.stringify(await decide()), /horizon:later/);
+  assert.deepEqual(f.writes(), before);
+  existingIssue(['tier:critical', 'horizon:next']);
+  assert.match(JSON.stringify(await decide()), /updated-issue/);
+  assert.match(fs.readFileSync('edit', 'utf8'), /--remove-label\ntier:critical/);
 });
