@@ -12,6 +12,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { analyzeGraph } from '../core/dag.mts';
 import {
+  compareIssueLabels,
+  type LabelComparison,
   extractRoadmapIdFromBody,
   reconcileHumanPins,
   type ReconcileDiscussionInput,
@@ -85,6 +87,41 @@ function runExec(
     }
     throw new Error(`${cmd} ${args.slice(0, 3).join(' ')} failed: ${stderr}`);
   }
+}
+
+interface IssueSnapshot extends ReconcileIssueInput {
+  readonly labels: readonly { readonly name: string }[];
+  readonly title?: string;
+  readonly url?: string;
+}
+
+function validIssue(value: unknown): value is IssueSnapshot {
+  return typeof value === 'object' && value !== null &&
+    'number' in value && typeof value.number === 'number' && Number.isSafeInteger(value.number) && value.number > 0 &&
+    'state' in value && (value.state === 'OPEN' || value.state === 'CLOSED') &&
+    'body' in value && (typeof value.body === 'string' || value.body === null) &&
+    'labels' in value && Array.isArray(value.labels) && value.labels.every((label: unknown) =>
+      typeof label === 'object' && label !== null && 'name' in label && typeof label.name === 'string');
+}
+
+// Emit one compact JSON array per page. Never treat a failed page as an empty issue list.
+function readIssues(repo: string, cwd?: string): IssueSnapshot[] | null {
+  const result = runExec('gh', ['api', `repos/${repo}/issues?state=all&per_page=100`, '--paginate', '--jq',
+    '[.[] | select(.pull_request == null) | {number,title,body,state:(.state|ascii_upcase),labels:(.labels | map({name})),' +
+    'milestone:(if .milestone then {title:.milestone.title} else null end),url:.html_url,updatedAt:.updated_at}] | @json',
+  ], { cwd, allowFail: true });
+  if (!result.ok || !result.stdout) return null;
+  const issues: IssueSnapshot[] = [];
+  try {
+    for (const line of result.stdout.split('\n')) {
+      const page: unknown = JSON.parse(line);
+      if (!Array.isArray(page) || !page.every(validIssue)) return null;
+      issues.push(...page);
+    }
+  } catch {
+    return null;
+  }
+  return issues;
 }
 
 export interface BinaryProbe {
@@ -695,12 +732,8 @@ export class NorthstarRuntimeFacade {
     );
     const releases = releasesRes.ok && releasesRes.stdout ? (JSON.parse(releasesRes.stdout) as unknown[]) : [];
 
-    const issuesRes = runExec(
-      'gh',
-      ['issue', 'list', '--repo', info.repo, '--state', 'all', '--limit', '100', '--json', 'number,title,state,labels,milestone,body,url,updatedAt'],
-      { cwd: repoPath, allowFail: true },
-    );
-    const issues = issuesRes.ok && issuesRes.stdout ? (JSON.parse(issuesRes.stdout) as (ReconcileIssueInput & { title?: string; url?: string })[]) : [];
+    const snapshot = readIssues(info.repo, repoPath);
+    const issues = snapshot ?? [];
 
     const milestonesRes = runExec('gh', ['api', `repos/${info.repo}/milestones?state=all`], { allowFail: true });
     const milestones = milestonesRes.ok && milestonesRes.stdout ? (JSON.parse(milestonesRes.stdout) as Record<string, unknown>[]) : [];
@@ -731,7 +764,7 @@ export class NorthstarRuntimeFacade {
     return {
       ok: loaded.ok,
       pendingImport: loaded.pendingImport === true,
-      evidenceAvailable: commitsRes.ok && prsRes.ok && releasesRes.ok && issuesRes.ok && milestonesRes.ok && discussionsData.ok &&
+      evidenceAvailable: commitsRes.ok && prsRes.ok && releasesRes.ok && snapshot !== null && milestonesRes.ok && discussionsData.ok &&
         registry.steps.every(step => (step.github.issue === null || issues.some(issue =>
           issue.number === step.github.issue && extractRoadmapIdFromBody(issue.body ?? '') === step.id)) &&
           (step.github.discussion === null || discussionsData.discussions.some(disc =>
@@ -1018,15 +1051,11 @@ export class NorthstarRuntimeFacade {
     }
 
     registry.last_run_at = new Date().toISOString();
-    const existingIssuesRes = runExec(
-      'gh',
-      ['issue', 'list', '--repo', info.repo, '--state', 'all', '--limit', '150', '--json', 'number,body,state'],
-      { allowFail: true },
-    );
-    if (!existingIssuesRes.ok) {
-      return { ok: false as const, repo: info.repo, preflight, error: 'Unable to verify existing issues. Issue sync stopped to avoid duplicates.' };
+    const existingIssues = readIssues(info.repo, options.repoPath);
+    if (!existingIssues) {
+      return { ok: false as const, repo: info.repo, preflight, error: 'Unable to verify existing issues and labels. Issue sync stopped to avoid duplicates.' };
     }
-    const existingIssues = existingIssuesRes.ok && existingIssuesRes.stdout ? (JSON.parse(existingIssuesRes.stdout) as Array<{ number: number; body?: string; state?: string }>) : [];
+    const labelChanges = new Map<string, LabelComparison>();
     const closedIssues = new Set(existingIssues.filter(issue => issue.state === 'CLOSED').map(issue => issue.number));
     const existingIssueByStep = new Map<string, number>();
     for (const iss of existingIssues) {
@@ -1042,6 +1071,13 @@ export class NorthstarRuntimeFacade {
             return { ok: false as const, error: 'Issue linkage changed after review. Harvest again.' };
           }
           if (step.github.issue != null && step.github.issue !== iss.number) return { ok: false as const, error: ISOLATION_ERROR };
+          const approvedBase = options.humanStepId === rid
+            ? existingSnap.registry?.steps.find(before => before.id === rid) : undefined;
+          const changes = compareIssueLabels(step, iss.labels.map(label => label.name), approvedBase);
+          if (changes.conflict) {
+            return { ok: false as const, error: `Review ${rid} before sync. Roadmap has ${changes.conflict.from}, issue #${iss.number} has ${changes.conflict.to}.` };
+          }
+          labelChanges.set(rid, changes);
           step.github.issue = iss.number;
         }
       }
@@ -1180,7 +1216,10 @@ export class NorthstarRuntimeFacade {
             issueActions.push({ action: 'would-update-issue', id: cmd.stepId, issue: cmd.issueNumber });
           } else {
             const editArgs = ['issue', 'edit', String(cmd.issueNumber), '--repo', info.repo, '--title', cmd.title, '--body', cmd.body];
-            for (const l of cmd.labels) editArgs.push('--add-label', l);
+            const changes = labelChanges.get(cmd.stepId);
+            if (!changes) return { ok: false as const, error: ISOLATION_ERROR };
+            for (const label of changes.add) editArgs.push('--add-label', label);
+            for (const label of changes.remove) editArgs.push('--remove-label', label);
             if (cmd.milestone) editArgs.push('--milestone', cmd.milestone);
             const res = runExec('gh', editArgs, { allowFail: true });
             if (res.ok && cmd.closeAsCompleted && !closedIssues.has(cmd.issueNumber)) {

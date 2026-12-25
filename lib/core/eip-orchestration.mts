@@ -104,6 +104,38 @@ export function labelsForStep(stepInput: RoadmapStepInput): string[] {
   return [...new Set(labels)];
 }
 
+const managedLabels = new Set(STANDARD_LABELS.map(label => label.name));
+
+export interface LabelComparison {
+  readonly add: readonly string[];
+  readonly remove: readonly string[];
+  readonly conflict: Pick<HumanPinEvent, 'from' | 'to'> | null;
+}
+
+/** Only declared labels belong to Northstar. A custom label may share a prefix. */
+export function compareIssueLabels(
+  step: RoadmapStep, observed: readonly string[], approvedBase?: RoadmapStep,
+): LabelComparison {
+  const desired = labelsForStep(step);
+  const current = new Set(observed.filter(name => managedLabels.has(name)));
+  const remove = [...current].filter(name => !desired.includes(name));
+  const add = desired.filter(name => !current.has(name));
+  const locked = step.human_pin;
+  const from: string[] = [];
+  const to: string[] = [];
+  for (const field of ['tier', 'horizon', 'status'] as const) {
+    const labels = [...current].filter(name => name.startsWith(field + ':'));
+    const expected = field + ':' + step[field];
+    // A human upsert can replace the reviewed value, never a third value edited since review.
+    const matchesBase = approvedBase && labels.includes(field + ':' + approvedBase[field]);
+    if (labels.length > 1 || (locked && labels.length && !labels.includes(expected) && !matchesBase)) {
+      from.push(expected);
+      to.push(...labels.sort());
+    }
+  }
+  return { add, remove, conflict: from.length ? { from: from.join(', '), to: to.join(', ') } : null };
+}
+
 export interface ReconcileIssueInput {
   readonly number: number;
   readonly state: string;
@@ -154,26 +186,20 @@ export function reconcileHumanPins(
     const step = byId.get(id);
     if (!step) continue;
 
-    step.github.issue = issue.number;
-    if (issue.milestone?.title) {
-      step.github.milestone = issue.milestone.title;
-    }
-
-    const labelNames = (issue.labels ?? []).map((l) => (typeof l === 'string' ? l : l.name));
-    const tiers = new Set(labelNames.filter((name) => name.startsWith('tier:')));
-    const horizons = new Set(labelNames.filter((name) => name.startsWith('horizon:')));
-    const parked = labelNames.includes('status:parked');
-    const blocked = labelNames.includes('status:blocked');
-    const pinnedConflict = step.human_pin && (
-      (tiers.size > 0 && !tiers.has(`tier:${step.tier}`)) ||
-      (horizons.size > 0 && !horizons.has(`horizon:${step.horizon}`)) ||
-      (parked && step.status !== 'parked') || (blocked && step.status !== 'blocked')
-    );
-    if (pinnedConflict || tiers.size > 1 || horizons.size > 1 || (parked && blocked)) {
+    const labelNames = (issue.labels ?? []).map(l => typeof l === 'string' ? l : l.name)
+      .filter(name => managedLabels.has(name));
+    const { conflict } = compareIssueLabels(step, labelNames);
+    if (conflict) {
       conflicted.add(id);
-      emitPin({ id, source: `issue#${issue.number}`, field: 'steering_conflict', from: 'conflicting-labels', to: 'needs-human' });
+      emitPin({ id, source: `issue#${issue.number}`, field: 'steering_conflict', ...conflict });
       continue;
     }
+    step.github.issue = issue.number;
+    if (issue.milestone?.title) step.github.milestone = issue.milestone.title;
+    const tiers = labelNames.filter(name => name.startsWith('tier:'));
+    const horizons = labelNames.filter(name => name.startsWith('horizon:'));
+    const parked = labelNames.includes('status:parked');
+    const blocked = labelNames.includes('status:blocked');
     const [tierLabel] = tiers;
     if (tierLabel) {
       const candidate = tierLabel.slice('tier:'.length);
@@ -221,6 +247,7 @@ export function reconcileHumanPins(
     const step = byId.get(id);
     if (!step) continue;
 
+    if (conflicted.has(id)) continue;
     step.github.discussion = disc.number;
     const reactions = disc.reactions ?? {};
     const rockets = (reactions.ROCKET ?? 0) + (reactions.rocket ?? 0);
@@ -229,7 +256,7 @@ export function reconcileHumanPins(
       emitPin({ id, source: `discussion#${disc.number}`, field: 'steering_conflict', from: 'conflicting-reactions', to: 'needs-human' });
       continue;
     }
-    if (step.human_pin || conflicted.has(id) || step.status === 'shipped' || step.status === 'superseded' ||
+    if (step.human_pin || step.status === 'shipped' || step.status === 'superseded' ||
       step.status === 'blocked' || step.status === 'parked') continue;
     if (rockets > 0 && (step.tier === 'maybe-later' || step.tier === 'moonshot' || step.status === 'idea')) {
       emitPin({ id, source: `discussion#${disc.number}`, field: 'reaction_promote', from: step.tier, to: 'very-important' });

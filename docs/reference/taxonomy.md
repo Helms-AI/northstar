@@ -5,8 +5,8 @@ description: Orthogonal tiers, statuses, horizons, metadata fields, and standard
 status: stable
 tags: [reference, taxonomy, labels, metadata]
 generated:
-  by: northstar/0.4.2
-  at: "2026-12-13T04:46:47Z"
+  by: process:codex
+  at: "2026-12-25T20:54:00Z"
 stale_after: "2027-06-11T04:46:47Z"
 ---
 
@@ -27,7 +27,14 @@ Every step in `Roadmap-Registry.md` uses a lowercase `rm-NNN` identifier (avoidi
 
 - **Statuses:** `idea` · `proposed` · `ready` · `in-progress` · `blocked` · `shipped` · `parked` · `superseded`
 - **Horizons:** `horizon:now` · `horizon:next` · `horizon:later` · `horizon:someday`
-- **Human Steering (`human_pin: true`):** Editing any `tier:*`, `horizon:*`, or `status:*` label on a linked GitHub Issue—or reacting `🚀`/`👎` on a Northstar Discussion—sets `human_pin: true` so autonomous swarms never overwrite your priority decisions.
+
+## How issue labels sync
+
+Harvest reads every page of issues. On an unpinned step, changing a recognized tier or horizon, adding `status:blocked` or `status:parked`, or voting to promote or park a step in a linked Discussion can set `human_pin: true`.
+
+If a label conflicts with a pinned value or two labels give different values for one field, harvest reports the difference. Sync stops before saving the roadmap or editing issues. Compare the reported values and resolve the difference before retrying. A reviewed tier change can replace the prior tier without authorizing a different horizon.
+
+Sync adds missing standard labels and removes obsolete ones. For example, changing the horizon from `later` to `now` replaces `horizon:later` with `horizon:now`. Agent labels and custom labels such as `tier:custom` stay intact. If GitHub cannot return the issue labels, sync stops.
 
 ## Readiness and review
 
