@@ -44,8 +44,10 @@ import {
   type WikiProjectionMode,
 } from '../core/types.mts';
 import { resolveWikiMode, RoadmapStorageService, type CanonicalLoadResult, type StorageServiceDependencies } from './roadmap-storage.mts';
+import { ProjectGraph } from './project-graphql.mts';
+import { ProjectSync, parseSchedule, type Schedule } from './project-sync.mts';
 import { ensureMembership, readMembership } from './project-membership.mts';
-import { checkRepository, privateWikiPlanLimited, type CheckOptions, type RepositoryFeatures, type RepositoryPreflight } from './github-readiness.mts';
+import { type GitHubProbe, checkRepository, privateWikiPlanLimited, type CheckOptions, type RepositoryFeatures, type RepositoryPreflight } from './github-readiness.mts';
 import {
   NorthstarSpiClient,
   type AgentInvocationTarget,
@@ -547,6 +549,7 @@ function verifiedCompletion(repo: string, step: RoadmapStep, cwd: string): boole
 
 /** GoF Runtime Facade wrapping RoadmapCoreFacade + RoadmapStorageService + SPI & GitHub Channel Adapters. */
 export class NorthstarRuntimeFacade {
+  private readonly projectProbe: GitHubProbe | undefined;
   readonly reviews = new ReviewSession();
   readonly core: RoadmapCoreFacade;
   readonly storage: RoadmapStorageService;
@@ -555,11 +558,13 @@ export class NorthstarRuntimeFacade {
   constructor(
     options: {
       readonly webhookSecret?: string | undefined;
+      readonly projectProbe?: GitHubProbe;
       readonly storageDeps?: StorageServiceDependencies | undefined;
       readonly spi?: NorthstarSpiClient | undefined;
       readonly spiOptions?: SpiResolutionOptions | undefined;
     } = {},
   ) {
+    this.projectProbe = options.projectProbe;
     this.core = new RoadmapCoreFacade(options);
     this.spi = options.spi ?? new NorthstarSpiClient({ workspaceRoot: process.cwd(), ...options.spiOptions });
     this.storage = new RoadmapStorageService({
@@ -690,6 +695,7 @@ export class NorthstarRuntimeFacade {
   }
 
   harvest(options: {
+    readonly projectNumber?: string | null | undefined;
     readonly repoPath?: string | undefined;
     readonly repo?: string | null | undefined;
     readonly commitLimit?: number | undefined;
@@ -749,6 +755,23 @@ export class NorthstarRuntimeFacade {
       discussionsData.discussions as readonly ReconcileDiscussionInput[],
       this.core.bus,
     );
+    let board: ProjectSync | undefined;
+    let boardError: string | undefined;
+    if (preflight.selectedBoard) {
+      const probe = (args: readonly string[]): ExecResult => runExec('gh', args, { cwd: repoPath, allowFail: true });
+      try {
+        const graph = new ProjectGraph(preflight.selectedBoard, this.projectProbe ?? probe);
+        board = new ProjectSync(graph, info.repo, reconciled.registry.steps, []);
+        for (const step of reconciled.registry.steps) {
+          if (!step.github.issue || step.status === 'superseded') continue;
+          const membership = readMembership(info, step.github.issue, preflight.selectedBoard, probe);
+          if (!membership.ok) throw new Error(membership.error);
+          if (membership.itemId) board.harvest(step, membership.itemId);
+        }
+      } catch (error) {
+        boardError = error instanceof Error ? error.message : 'Project read failed.';
+      }
+    } else if (options.projectNumber && options.projectNumber !== 'none') boardError = 'Project unavailable.';
     const analysis = analyzeGraph(reconciled.registry);
 
     const keyDocs: Record<string, string> = {};
@@ -765,7 +788,7 @@ export class NorthstarRuntimeFacade {
     return {
       ok: loaded.ok,
       pendingImport: loaded.pendingImport === true,
-      evidenceAvailable: commitsRes.ok && prsRes.ok && releasesRes.ok && snapshot !== null && milestonesRes.ok && discussionsData.ok &&
+      evidenceAvailable: !boardError && commitsRes.ok && prsRes.ok && releasesRes.ok && snapshot !== null && milestonesRes.ok && discussionsData.ok &&
         registry.steps.every(step => (step.github.issue === null || issues.some(issue =>
           issue.number === step.github.issue && extractRoadmapIdFromBody(issue.body ?? '') === step.id)) &&
           (step.github.discussion === null || discussionsData.discussions.some(disc =>
@@ -810,6 +833,9 @@ export class NorthstarRuntimeFacade {
         discussionCategories: discussionsData.categories,
         discussions: discussionsData.discussions,
         projects: preflight.projects.linked,
+        projectFields: board?.fields,
+        projectWorkflows: board?.schema.workflows,
+        projectError: boardError,
       },
       keyDocs,
       error: loaded.error,
@@ -947,6 +973,8 @@ export class NorthstarRuntimeFacade {
   }
 
   syncAllSurfaces(options: {
+    readonly projectSchedule?: readonly Schedule[] | undefined;
+    readonly projectStatus?: string | undefined;
     readonly reviewId?: string | undefined;
     readonly humanStepId?: string | undefined;
     readonly allowPartial?: boolean | undefined;
@@ -1090,13 +1118,31 @@ export class NorthstarRuntimeFacade {
     const selected = preflight.selectedBoard;
     const probe = (args: readonly string[]): ExecResult => runExec('gh', args, { cwd: options.repoPath, allowFail: true });
     const memberships = new Map<number, string | null>();
+    let board: ProjectSync | undefined;
+    if ((!selected || !policy.allowsProjectSync) && (options.projectSchedule || options.projectStatus !== undefined)) {
+      return { ok: false as const, error: 'Choose a writable project and full sync for project changes.' };
+    }
     if (selected && policy.allowsProjectSync) {
-      for (const step of registry.steps) {
-        const number = step.github.issue;
-        if (number === null || step.status === 'superseded') continue;
-        const membership = readMembership(info, number, selected, probe);
-        if (!membership.ok) return membership;
-        memberships.set(number, membership.itemId);
+      try {
+        const graph = new ProjectGraph(selected, this.projectProbe ?? probe);
+        board = new ProjectSync(graph, info.repo, registry.steps, parseSchedule(options.projectSchedule), options.projectStatus);
+        const base = new Map(existingSnap.registry?.steps.map(step => [step.id, step]));
+        for (const step of registry.steps) {
+          const number = step.github.issue;
+          if (step.status === 'superseded') continue;
+          if (number === null) {
+            if (step.status === 'ready' || step.status === 'in-progress' || (options.promoteTiers ?? DEFAULT_PROMOTE_TIERS).includes(step.tier)) {
+              board.preview(step, null);
+            } else if (board.schedule.has(step.id)) throw new Error('Scheduled step needs a linked issue.');
+            continue;
+          }
+          const membership = readMembership(info, number, selected, probe);
+          if (!membership.ok) return membership;
+          memberships.set(number, membership.itemId);
+          board.preview(step, membership.itemId, base.get(step.id));
+        }
+      } catch (error) {
+        return { ok: false as const, error: error instanceof Error ? error.message : 'Project verification failed.' };
       }
     }
     if (shouldPush) {
@@ -1128,7 +1174,7 @@ export class NorthstarRuntimeFacade {
       }
     }
 
-    // 1. Render and commit canonical bundle to `refs/heads/northstar-roadmap` BEFORE any downstream GitHub mutations
+    // Render and validate the complete bundle before applying approved changes.
     const initialRendered = this.core.renderWikiBundle(registry, {
       links: wikiMode === 'off' ? 'file' : 'wiki',
       existingSidebar: existingSnap.pages[STANDARD_WIKI_FILES.sidebar],
@@ -1159,6 +1205,21 @@ export class NorthstarRuntimeFacade {
     if (options.reviewId && (existingSnap.pendingImport || existingSnap.storage.conflicts.length ||
         runExec('git', ['rev-parse', '--verify', 'HEAD'], { cwd: options.repoPath, allowFail: true }).stdout !== registry.last_analyzed_sha)) {
       return { ok: false as const, error: 'The reviewed snapshot is stale. Review again.' };
+    }
+    // A failed replacement must leave the old canonical value available for the next comparison.
+    // Empty fields and new attachments do not need a previous value and can wait for issue creation.
+    if (board && shouldPush && registry.steps.some(step => board.replacing(step))) {
+      if (existingSnap.pendingImport || existingSnap.storage.conflicts.length) {
+        return { ok: false as const, error: 'Resolve pending roadmap changes before updating project fields.' };
+      }
+      for (const step of registry.steps) {
+        const number = step.github.issue;
+        if (!number || !board.replacing(step)) continue;
+        const item = memberships.get(number);
+        if (!item || !board.apply(step, number, item)) {
+          return { ok: false as const, error: `Check failed fields for ${step.id} before retrying.`, projectFields: board.fields };
+        }
+      }
     }
     const saveRes = this.storage.saveCanonical(info, {
       ref: DEFAULT_ROADMAP_REF,
@@ -1316,7 +1377,9 @@ export class NorthstarRuntimeFacade {
           step.github.project_item_id = itemId;
           backlinksChanged = true;
         }
-        projectActions.push({ ...target, action: 'synced-project-item', issueUrl, itemId });
+        if (!board || !board.apply(step, issueNumber, itemId)) {
+          projectActions.push({ ...target, action: 'project-sync-error', issueUrl, error: `Check failed fields for ${cmd.stepId} before retrying.` });
+        } else projectActions.push({ ...target, action: 'synced-project-item', issueUrl, itemId });
       }
     }
 
@@ -1362,10 +1425,13 @@ export class NorthstarRuntimeFacade {
     const projectError = projectActions.find((entry) => entry.action === 'project-sync-error');
     const issueFailed = issueActions.some((entry) => entry.action === 'issue-create-error' || entry.action === 'issue-edit-error' || entry.action === 'issue-close-error');
     const discussionFailed = discussionActions.some((entry) => entry.action === 'discussion-error');
-    const error = backlinkError ?? projectError?.error
+    let error = backlinkError ?? projectError?.error
       ?? (issueFailed ? 'Failed to create, update or close a GitHub issue.' : undefined)
       ?? (discussionFailed ? 'Failed to create a GitHub discussion.' : undefined)
       ?? (!labelResult.ok ? 'Failed to sync GitHub labels.' : undefined);
+    if (!error && shouldPush && board) {
+      try { board.publish(); } catch { error = 'Project status could not be confirmed. Check the board before retrying.'; }
+    }
     const ok = error === undefined;
     this.core.bus.emit('sync:completed', { repo: info.repo, autonomyMode, ok });
 
@@ -1396,6 +1462,9 @@ export class NorthstarRuntimeFacade {
       issues: issueActions,
       discussions: discussionActions,
       projects: projectActions,
+      projectFields: board?.fields,
+      projectWorkflows: board?.schema.workflows,
+      projectStatus: board?.statusAction,
     };
   }
 }

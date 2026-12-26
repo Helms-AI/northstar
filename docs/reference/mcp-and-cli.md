@@ -6,7 +6,7 @@ status: stable
 tags: [reference, mcp, cli, tools]
 generated:
   by: process:codex
-  at: "2026-12-26T01:42:41Z"
+  at: "2026-12-26T02:01:00Z"
 stale_after: "2027-06-11T20:20:00Z"
 ---
 
@@ -31,7 +31,7 @@ Checks also apply to previews and partial setup. They catch structured identitie
 | `northstar_status` | `status [--wiki auto\|off] [--project <number\|auto\|none>]` | Inspect repository access, GitHub features, linked projects, roadmap storage, harnesses and the North Star scorecard without writing. |
 | `northstar_init` | `init [--enable-wiki] [--open-wiki] [--wiki auto\|off] [--trajectory <path>] [--project <number\|auto\|none>] [--allow-partial] [--dry-run] [--no-push]` | Check setup before creating the roadmap branch and standard labels. Import an existing Northstar wiki or publish to an initialized wiki when enabled. |
 | `northstar_reconcile` | `reconcile [--wiki auto\|off] [--dry-run] [--no-push]` | Idempotently reconcile `refs/heads/northstar-roadmap` ↔ GitHub Wiki (imports human `/wiki/Trajectory` edits and projects managed pages preserving `Home.md`) |
-| `northstar_harvest` | `harvest [--limit <n>] [--wiki auto\|off]` | Collect preflight findings, roadmap history, commits, pull requests, releases, issues, milestones, discussions and linked projects. |
+| `northstar_harvest` | `harvest [--limit <n>] [--wiki auto\|off] [--project <number\|auto\|none>]` | Collect preflight findings, roadmap history, commits, pull requests, releases, issues, milestones, discussions and linked projects. |
 | `northstar_validate` | `validate --file <path>` | Execute Chain of Responsibility validation (schema, refs, acyclic DAG, critical path, `dlp-sanitizer@0.1` SPI / built-in hygiene) |
 | `northstar_render` | `render --file <path>` | Deterministically compile `Roadmap.md` (Mermaid DAG + Quadrant + Scorecard), `Roadmap-Ideas.md`, `Roadmap-Log.md`, and `_Sidebar.md` |
 | `northstar_merge` | *(MCP)* | EIP `ProposalAggregator` merging tri-agent Round 1/Round 2 proposals & votes while protecting `human_pin` |
@@ -69,7 +69,7 @@ Harvest reads the roadmap without importing human Wiki edits. If preflight repor
 
 ### Choose a GitHub project
 
-Status and initialization can check a project choice. Pass the choice again on sync. Harvest reports project availability without selecting a destination. An eligible project must be linked to the repository, open and writable. Private repositories exclude public projects. Check `preflight.projects.access` before interpreting `preflight.projects.linked`. A null list means the check could not establish what is linked.
+Status and initialization can check a project choice. Pass the choice again on sync. Harvest reports available projects. Pass a project number or `auto` to read its fields. An eligible project must be linked to the repository, open and writable. Private repositories exclude public projects. Check `preflight.projects.access` before interpreting `preflight.projects.linked`. A null list means the check could not establish what is linked.
 
 | CLI option | MCP field | Effect on full sync |
 | --- | --- | --- |
@@ -87,6 +87,29 @@ node scripts/northstar.mts sync --file Roadmap-Registry.md --project auto --dry-
 On a live full sync, Northstar checks each linked issue’s project memberships before writing. An archived item, duplicate match or incomplete read stops the sync. Check the reported issue and restore an archived item on GitHub if it should be active.
 
 After creating or editing an issue, Northstar checks membership again so a project workflow can add it first. It reuses an existing item or adds the issue and confirms the returned item ID on the selected board. If readback or saving the backlink fails, check the project result and the overall `ok` field. Retry from the current roadmap revision. Northstar can recover the existing item even when the saved step has no item ID.
+
+
+### Reconcile project fields
+
+Use `harvest --project 7` or `northstar_harvest` with `project_number: "7"` to inspect the linked board. Check `github.projectError` and `evidenceAvailable` before using the result. A partial read cannot authorize a removal.
+
+The board needs Status, Tier, Horizon, Effort and Priority as single selects, Step ID as text, Start date and Target date as dates, and Iteration with two-week cycles. The engine reads enabled workflows and returns their names in `projectWorkflows`. It stops if none are enabled or a field, workflow or item query is incomplete. It never enables workflows. Compare the returned names with the intended template.
+
+Harvest returns board values in `github.projectFields`. Recognized changes to Status, Tier, Horizon or Effort on unlocked steps set a human pin in the returned registry. A locked step stays unchanged. A board label alone cannot establish shipment. Unmapped statuses and conflicts need review. Only the existing verification process can ship work.
+
+Full sync previews the field changes in `projectFields`. Check each current and proposed value. A workflow may supply a status when GitHub attaches an issue. Northstar keeps that status. To change a populated roadmap field, the live value must still match the previous saved value. Replacements run before the new roadmap revision is stored so a failed field can be retried. If saving fails, re-read both sides before retrying. Other writes can already have succeeded.
+
+Priority, dates and iteration stay on GitHub. To fill empty values, pass `--project-schedule` as a JSON array or supply the array in MCP `project_schedule`. Each entry needs `stepID`. It may include `priority` by option name, `startDate` and `targetDate` as YYYY-MM-DD, and `iteration` by the selected board’s iteration ID. An ended or changed iteration requires a new preview. Edit existing schedule values on GitHub.
+
+To request a project status post, use `--project-status` or MCP `project_status` with `ON_TRACK`, `AT_RISK`, `OFF_TRACK`, `INACTIVE` or `COMPLETE`. The post summarizes counts of shipped, total and blocked steps. It runs only after successful sync. The engine checks the project history for the same repository, status and counts before posting and confirms the post afterwards. Without this option no post is sent.
+
+```sh
+node scripts/northstar.mts sync --file Roadmap-Registry.md --mode full-auto --project 7 --dry-run \
+  --project-schedule '[{"stepID":"rm-101","priority":"P1","startDate":"2027-01-04"}]' \
+  --project-status ON_TRACK
+```
+
+### Wiki availability
 
 Private GitHub.com repositories on a confirmed Free plan automatically use branch storage. Status shows `repo.wikiPlanLimited: true`, `storage.wikiState: "skipped"` and no Wiki action. Leave Wiki setup out of the request. Automatic mode checks the plan again on the next run.
 

@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- [Project field sync](reference/mcp-and-cli.md#reconcile-project-fields) reads the selected board, checks workflow and iteration availability, verifies field writes and supports optional status updates.
+
 - [Project enrollment](reference/mcp-and-cli.md#choose-a-github-project) checks issue membership across pages and confirms new attachments before saving their IDs. Retries reuse existing items.
 
 ## 2026-12-25
