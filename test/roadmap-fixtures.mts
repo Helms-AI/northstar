@@ -1,11 +1,11 @@
 // Invented roadmaps and requests for the native provider tests.
 import { serializeRegistryYaml } from '../lib/core/registry-codec.mts';
 import type { RoadmapRegistryInput } from '../lib/core/types.mts';
-import type { ImportInput, InitializeInput, OperationName, RepositoryFacts, Roadmap, Step } from '../native/roadmap-contract.mts';
+import type { Board, GitHubFacts, GitHubIssue, ImportInput, InitializeInput, OperationName, RepositoryFacts, Roadmap, Step } from '../native/roadmap-contract.mts';
 import type { ProviderIdentity } from '../native/roadmap-provider.mts';
 
 export const CONTRACT = '@helms-ai/northstar-roadmap@1';
-export const CONTRACT_VERSION = '1.3.0';
+export const CONTRACT_VERSION = '1.4.0';
 export const PROVIDER_ID = 'invented-provider';
 export const PROJECT = '/invented/bakery';
 
@@ -35,6 +35,33 @@ export function makeRoadmap(changes: Partial<Roadmap> = {}): Roadmap {
     providerId: 'another', usedFallback: true, ...changes,
   };
 }
+
+export const REPO = 'invented/bakery';
+
+/** A board with the fields of the approved template. */
+export const BOARD: Board = {
+  id: 'board-1', title: 'Bakery', url: 'https://github.com/orgs/invented/projects/1',
+  fields: [
+    ...Object.entries({
+      Status: ['Proposed', 'Ready', 'In progress', 'Blocked', 'Parked', 'Shipped'], Effort: ['XS', 'S', 'M', 'L', 'XL'],
+      Tier: ['North star', 'Critical', 'Very important', 'Nice to have', 'Maybe later', 'Moonshot'], Horizon: ['Now', 'Next', 'Later', 'Someday'],
+    }).map(([name, options]) => ({ id: `field-${name}`, name, kind: 'single-select' as const, options: options.map((option) => ({ id: `${name}-${option}`, name: option })) })),
+    { id: 'field-Step ID', name: 'Step ID', kind: 'text' },
+  ],
+};
+
+/** An open issue that agrees with makeStep. */
+export function makeIssue(number: number, stepID: string, changes: Partial<GitHubIssue> = {}): GitHubIssue {
+  return {
+    repo: REPO, number, title: `Issue ${number}`, state: 'open', stepID, labels: ['roadmap:step', 'tier:critical', 'horizon:now', 'agent:codex'], blockedBy: [], unread: [],
+    item: [{ id: `item-${number}`, values: Object.entries({ Status: 'Ready', Tier: 'Critical', Horizon: 'Now', Effort: 'S', 'Step ID': stepID }).map(([field, value]) => ({ field, value })) }],
+    criteria: ['## Exit criteria\n\n- Baked\n- Tasted'],
+    ...changes,
+  };
+}
+
+export const makeFacts = (issues: readonly GitHubIssue[], changes: Partial<GitHubFacts> = {}): RepositoryFacts =>
+  ({ ...FACTS, github: { repo: REPO, issues, issuesComplete: true, board: BOARD, releases: [], unread: [], ...changes } });
 
 export const registryPage = (registry: RoadmapRegistryInput): string => `# Roadmap Registry\n\n\`\`\`yaml\n${serializeRegistryYaml(registry)}\`\`\`\n`;
 
@@ -73,6 +100,7 @@ export const VALID_PARAMS = {
   initialize_roadmap: START,
   portfolio_rollup: { projectPaths: [PROJECT, '/invented/new-shop'], roadmaps: [base.roadmap] },
   render_panel: { ...base, view: { screen: 'step', page: 0, pageSize: 8, stepID: 'rm-103' } },
+  plan_github_sync: { ...base, facts: makeFacts([makeIssue(11, 'rm-101', { state: 'closed' }), makeIssue(12, 'rm-102', { labels: ['roadmap:step', 'tier:critical', 'horizon:later'] })]) },
 } as const satisfies Record<OperationName, object>;
 
 export const IDENTITY: ProviderIdentity = {
