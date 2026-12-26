@@ -22,6 +22,7 @@ import {
   type WikiProjectionMode,
   normalizeStep,
 } from '../lib/core/types.mts';
+import { parseSchedule } from '../lib/runtime/project-sync.mts';
 import { NorthstarRuntimeFacade } from '../lib/runtime/github-adapter.mts';
 import { serveAgentBusExtension } from '../lib/runtime/agent-bus-extension.mts';
 import { serveMcp } from '../lib/runtime/mcp-server.mts';
@@ -212,6 +213,7 @@ async function main(): Promise<void> {
     const wikiMode = parseWikiMode();
     if (!wikiMode) return;
     const result = runtime.harvest({
+      projectNumber,
       repoPath: typeof flags['repo-path'] === 'string' ? path.resolve(flags['repo-path']) : process.cwd(),
       repo: typeof flags.repo === 'string' ? flags.repo : null,
       commitLimit: typeof flags.limit === 'string' ? Number.parseInt(flags.limit, 10) : 40,
@@ -273,6 +275,8 @@ async function main(): Promise<void> {
     const trajectory =
       typeof flags.trajectory === 'string' ? fs.readFileSync(workspacePath(flags.trajectory), 'utf8') : undefined;
     const result = runtime.syncAllSurfaces({
+      projectSchedule: flags['project-schedule'] === undefined ? undefined : parseSchedule(flags['project-schedule']),
+      projectStatus: flags['project-status'] === undefined ? undefined : String(flags['project-status']),
       repoPath: typeof flags['repo-path'] === 'string' ? path.resolve(flags['repo-path']) : process.cwd(),
       repo: typeof flags.repo === 'string' ? flags.repo : reg.repo,
       registry: reg,

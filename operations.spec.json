@@ -214,6 +214,10 @@
             "type": "string",
             "description": "Explicit GitHub repo slug \"owner/name\" (optional; auto-detected via gh CLI)."
           },
+          "project_number": {
+            "type": "string",
+            "description": "Use a linked GitHub Projects v2 number, auto for a single eligible project, or none to opt out."
+          },
           "commit_limit": {
             "type": "number",
             "description": "Maximum commits since last run (default 40)."
@@ -466,6 +470,22 @@
           },
           "promote_tiers": { "type": "array" },
           "use_discussions": { "type": "boolean" },
+          "project_status": { "type": "string", "enum": ["ON_TRACK", "AT_RISK", "OFF_TRACK", "INACTIVE", "COMPLETE"] },
+          "project_schedule": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["stepID"],
+              "additionalProperties": false,
+              "properties": {
+                "stepID": { "type": "string" },
+                "priority": { "type": "string" },
+                "startDate": { "type": "string" },
+                "targetDate": { "type": "string" },
+                "iteration": { "type": "string" }
+              }
+            }
+          },
           "project_number": {
             "type": "string",
             "description": "Use a linked GitHub Projects v2 number, auto for a single eligible project, or none to opt out."
