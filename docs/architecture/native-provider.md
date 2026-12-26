@@ -287,6 +287,8 @@ When the roadmap takes a value from GitHub, the update also sets `humanPin`. Age
 
 GitHub never ships a step. A closed issue or a Shipped status is reported as `needs-evidence`, and `verify_ship` still decides. After a step ships, the plan closes its issue.
 
+A board can call shipped work Done. The plan treats Done like Shipped. If the board has both options, the plan writes Shipped. The command-line sync follows the same rule.
+
 ### What a plan never does
 
 - It treats nothing as empty because it could not be read. Such a field is reported in `skipped`. If `unread` names `labels`, `item`, `blockedBy`, `criteria` or the `board`, that field counts as unread, even if the request also holds a value for it.

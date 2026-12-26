@@ -17,6 +17,18 @@ export function projectOptions<T extends NamedOption>(options: readonly T[]): Ma
   return result;
 }
 
+const isShippedName = (field: string, value: string): boolean => projectWord(field) === 'status' && projectWord(value) === 'shipped';
+
+/** Whether a board shows this roadmap value. A board can call shipped work Done. That confirms a shipped step, but never ships one. */
+export function showsValue(field: string, value: string, shown: string): boolean {
+  return projectWord(value) === projectWord(shown) || (isShippedName(field, value) && projectWord(shown) === 'done');
+}
+
+/** The option for a roadmap value. If a board has both Shipped and Done, Shipped is the one. */
+export function optionFor<T>(options: ReadonlyMap<string, T>, field: string, value: string): T | undefined {
+  return options.get(projectWord(value)) ?? (isShippedName(field, value) ? options.get('done') : undefined);
+}
+
 export interface FieldDelta {
   readonly expected: string;
   readonly next: string;

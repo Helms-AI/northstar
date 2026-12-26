@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { BoardValue, GitHubChange, GitHubIssue, GitHubSyncInput, GitHubSyncPlan, IssueRef, RepositoryFacts, Roadmap, Step, SyncedStep, SyncValues } from '../native/roadmap-contract.mts';
+import type { Board, BoardValue, GitHubChange, GitHubIssue, GitHubSyncInput, GitHubSyncPlan, IssueRef, RepositoryFacts, Roadmap, Step, SyncedStep, SyncValues } from '../native/roadmap-contract.mts';
 import { compareIssueLabels } from '../lib/core/eip-orchestration.mts';
 import { normalizeStep, type RoadmapStep } from '../lib/core/types.mts';
 import { handleProviderInput } from '../native/roadmap-provider.mts';
@@ -77,7 +77,7 @@ function apply({ roadmap, facts }: World, { changes, updates }: GitHubSyncPlan):
       });
     } else {
       const { issue: target, itemID, fieldID, name, expected, next, optionID } = change.set_field;
-      const options = BOARD.fields.find(({ id }) => id === fieldID)?.options;
+      const options = (github.board ?? BOARD).fields.find(({ id }) => id === fieldID)?.options;
       assert.equal(options?.find(({ id }) => id === optionID)?.name, options ? next : undefined);
       edit(target, (issue) => {
         const item = issue.item?.[0];
@@ -425,6 +425,54 @@ test('a board without a field or an option is reported and not changed', () => {
   quiet(unknown);
   assert.deepEqual(unknown.skipped, [{ stepID: 'rm-101', field: 'status', reason: 'unknown-value' }]);
   quiet(plan(world([step], [onBoard(makeIssue(11, 'rm-101'), { Tier: 'Moonshot' })])), 'superseded');
+});
+
+/** A copy of the board whose Status field has these options. */
+const withStatuses = (names: readonly string[]): Board => ({
+  ...BOARD,
+  fields: BOARD.fields.map((field) => (field.name === 'Status' ? { ...field, options: names.map((name) => ({ id: `Status-${name}`, name })) } : field)),
+});
+const DONE_BOARD = withStatuses(['Todo', 'Ready', 'In Progress', 'Blocked', 'In Review', 'Done']);
+
+test('a board can call shipped work Done', () => {
+  const issue = makeIssue(11, 'rm-101');
+  const shipped = linked('rm-101', 11, { status: 'shipped' });
+  const base = { synced: [synced('rm-101', 11, { status: 'ready' })] };
+  const start = world([shipped], [issue], { board: DONE_BOARD });
+  const first = plan(start, base);
+  assert.deepEqual([kinds(first), first.skipped], [['rm-101:set_field:Status', 'rm-101:set_state'], []]);
+  const [write] = first.changes;
+  assert.ok(write && 'set_field' in write);
+  assert.deepEqual([write.set_field.next, write.set_field.optionID], ['Done', 'Status-Done']);
+
+  // Both sides agree afterwards, and nothing is left to do.
+  const second = plan(apply(start, first), base);
+  quiet(second);
+  assert.deepEqual([second.skipped, second.agreed.map(({ status }) => status)], [[], ['shipped']]);
+
+  // Someone else set Done first, so only the issue is still open.
+  assert.deepEqual(kinds(plan(world([shipped], [onBoard(issue, { Status: 'Done' })], { board: DONE_BOARD }), base)), ['rm-101:set_state']);
+});
+
+test('Done on GitHub never ships a step, but a person can take a shipped step back', () => {
+  const done = onBoard(makeIssue(11, 'rm-101'), { Status: 'Done' });
+  const claimed = plan(world([linked('rm-101', 11)], [done], { board: DONE_BOARD }));
+  quiet(claimed);
+  assert.deepEqual(claimed.skipped, [{ stepID: 'rm-101', field: 'status', reason: 'needs-evidence' }]);
+  assert.ok(!claimed.agreed.some(({ status }) => status));
+
+  const back = plan(world([linked('rm-101', 11)], [{ ...done, state: 'closed' }], { board: DONE_BOARD }), { synced: [synced('rm-101', 11, { status: 'shipped' })] });
+  assert.deepEqual([kinds(back), back.skipped], [['rm-101:set_field:Status', 'rm-101:set_state'], []]);
+});
+
+test('Shipped goes before Done, and Done means nothing in another field', () => {
+  const shipped = linked('rm-101', 11, { status: 'shipped' });
+  const both = plan(world([shipped], [makeIssue(11, 'rm-101')], { board: withStatuses(['Ready', 'Done', 'Shipped']) }), { synced: [synced('rm-101', 11, { status: 'ready' })] });
+  const [write] = both.changes;
+  assert.ok(write && 'set_field' in write);
+  assert.equal(write.set_field.next, 'Shipped');
+  const tier = plan(world([linked('rm-101', 11)], [onBoard(makeIssue(11, 'rm-101'), { Tier: 'Done' })]));
+  assert.deepEqual(tier.skipped, [{ stepID: 'rm-101', field: 'tier', reason: 'unknown-value' }]);
 });
 
 test('after a plan is applied, the next ones settle and then stay empty', () => {
