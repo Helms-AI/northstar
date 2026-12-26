@@ -6,7 +6,7 @@ status: stable
 tags: [reference, mcp, cli, tools]
 generated:
   by: process:codex
-  at: "2026-12-26T02:01:00Z"
+  at: "2026-12-26T02:09:00Z"
 stale_after: "2027-06-11T20:20:00Z"
 ---
 
@@ -95,7 +95,7 @@ Use `harvest --project 7` or `northstar_harvest` with `project_number: "7"` to i
 
 The board needs Status, Tier, Horizon, Effort and Priority as single selects, Step ID as text, Start date and Target date as dates, and Iteration with two-week cycles. The engine reads enabled workflows and returns their names in `projectWorkflows`. It stops if none are enabled or a field, workflow or item query is incomplete. It never enables workflows. Compare the returned names with the intended template.
 
-Harvest returns board values in `github.projectFields`. Recognized changes to Status, Tier, Horizon or Effort on unlocked steps set a human pin in the returned registry. A locked step stays unchanged. A board label alone cannot establish shipment. Unmapped statuses and conflicts need review. Only the existing verification process can ship work.
+Harvest returns board values in `github.projectFields`. Recognized changes to Status, Tier, Horizon or Effort on unlocked steps set a human pin in the returned registry. A locked step stays unchanged. For an already shipped step, `Done` matches `shipped` during harvest and when previewing a reopen. Setting `Done` on GitHub cannot establish shipment. Unmapped statuses and conflicts need review. Only the existing verification process can ship work.
 
 Full sync previews the field changes in `projectFields`. Check each current and proposed value. A workflow may supply a status when GitHub attaches an issue. Northstar keeps that status. To change a populated roadmap field, the live value must still match the previous saved value. Replacements run before the new roadmap revision is stored so a failed field can be retried. If saving fails, re-read both sides before retrying. Other writes can already have succeeded.
 

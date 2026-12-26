@@ -73,6 +73,13 @@ function target(field: Field, value: string): string {
   return option.id;
 }
 
+// Done can confirm a known shipment, but cannot establish one.
+function matchesBoardValue(field: Field, roadmap: string | undefined, current: string): boolean {
+  if (roadmap === undefined) return false;
+  const word = projectWord(current);
+  return projectWord(roadmap) === word || (field.name === 'Status' && roadmap === 'shipped' && word === 'done');
+}
+
 function locked(step: RoadmapStep): boolean {
   return step.human_pin || ['blocked', 'parked', 'shipped'].includes(step.status);
 }
@@ -126,7 +133,7 @@ export class ProjectSync {
       const current = optionName(field, values.get(field.name) ?? '');
       if (!current) continue;
       const mine = desired(step, field);
-      const differs = mine !== undefined && projectWord(mine) !== projectWord(current);
+      const differs = mine !== undefined && !matchesBoardValue(field, mine, current);
       const decision = differs && (locked(step) || !take(copy, field, current));
       changed ||= differs && !decision;
       this.fields.push({ stepID: step.id, field: field.name, current, next: current, action: decision ? 'decision' : 'read' });
@@ -149,8 +156,10 @@ export class ProjectSync {
       const expected = values.get(field.name) ?? '';
       const current = optionName(field, expected);
       const requested = desired(step, field, schedule);
+      const prior = base && desired(base, field);
+      const matchesPrior = matchesBoardValue(field, prior, current);
       if (field.name === 'Status' && current && !isStepStatus(projectWord(current)) &&
-          !(requested === 'shipped' && projectWord(current) === 'done')) {
+          !matchesBoardValue(field, requested, current) && !matchesPrior) {
         if (locked(step)) throw new Error(`Review the GitHub status for locked step ${step.id} before syncing.`);
         this.fields.push({ stepID: step.id, field: field.name, current, next: current, action: 'decision' });
         continue;
@@ -163,8 +172,7 @@ export class ProjectSync {
       const next = requested === undefined ? expected : target(field, requested);
       const change = fieldDelta(expected, next);
       if (change && expected) {
-        const prior = base && desired(base, field);
-        if (field.name === 'Step ID' || !prior || projectWord(prior) !== projectWord(current)) {
+        if (field.name === 'Step ID' || !matchesPrior) {
           throw new Error(`Review ${step.id} ${field.name} on GitHub before syncing. Harvest the current board first.`);
         }
       }
