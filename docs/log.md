@@ -1,5 +1,9 @@
 # Documentation Log
 
+## 2026-12-26
+
+- [Project enrollment](reference/mcp-and-cli.md#choose-a-github-project) checks issue membership across pages and confirms new attachments before saving their IDs. Retries reuse existing items.
+
 ## 2026-12-25
 
 - The [native roadmap provider](architecture/native-provider.md#plan-a-github-sync) moves to contract version 1.4.0. It adds `plan_github_sync`, which compares the roadmap with GitHub and returns a plan for a person to review.

@@ -5,8 +5,8 @@ description: Complete reference for Northstar MCP server tools, subscribable res
 status: stable
 tags: [reference, mcp, cli, tools]
 generated:
-  by: northstar/0.5.5
-  at: "2026-12-13T20:20:00Z"
+  by: process:codex
+  at: "2026-12-26T01:42:41Z"
 stale_after: "2027-06-11T20:20:00Z"
 ---
 
@@ -84,7 +84,9 @@ Preview automatic selection with a local registry. The preview leaves GitHub unc
 node scripts/northstar.mts sync --file Roadmap-Registry.md --project auto --dry-run
 ```
 
-On a live full sync, Northstar can add both existing and newly created roadmap issues. Check each project result and the overall `ok` field. If GitHub adds an item but the registry update fails, verify the existing item before retrying.
+On a live full sync, Northstar checks each linked issue’s project memberships before writing. An archived item, duplicate match or incomplete read stops the sync. Check the reported issue and restore an archived item on GitHub if it should be active.
+
+After creating or editing an issue, Northstar checks membership again so a project workflow can add it first. It reuses an existing item or adds the issue and confirms the returned item ID on the selected board. If readback or saving the backlink fails, check the project result and the overall `ok` field. Retry from the current roadmap revision. Northstar can recover the existing item even when the saved step has no item ID.
 
 Private GitHub.com repositories on a confirmed Free plan automatically use branch storage. Status shows `repo.wikiPlanLimited: true`, `storage.wikiState: "skipped"` and no Wiki action. Leave Wiki setup out of the request. Automatic mode checks the plan again on the next run.
 
