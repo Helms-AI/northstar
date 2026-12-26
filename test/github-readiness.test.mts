@@ -10,7 +10,7 @@ const repo: RepositoryFeatures = {
 const ok: ProbeResult = { ok: true, stderr: '', stdout: 'HTTP/2 200\r\nX-OAuth-Scopes: repo, project\r\n' };
 const unavailable: ProbeResult = { ok: false, stdout: '', stderr: 'unavailable' };
 function project(number: number): LinkedProject {
-  return { number, title: 'Planning', closed: false, public: false, viewerCanUpdate: true,
+  return { id: 'PVT_' + number, number, title: 'Planning', closed: false, public: false, viewerCanUpdate: true,
     url: 'https://github.com/orgs/acme/projects/' + number };
 }
 function page(nodes: readonly LinkedProject[], endCursor: string | null = null): ProbeResult {

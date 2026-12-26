@@ -15,7 +15,7 @@ import { replaceEnv } from './test-env.mts';
 const repo = 'acme/demo';
 const issueUrl = 'https://github.com/acme/demo/issues/42';
 type Scenario = 'free' | 'ok' | 'no-scope' | 'read-only' | 'read-scope' | 'public-project' | 'wrong-owner'
-  | 'list-failed' | 'add-failed' | 'missing-id' | 'missing-issue';
+  | 'same-number' | 'unconfirmed-add' | 'list-failed' | 'add-failed' | 'missing-id' | 'missing-issue';
 
 // Only this executable handles GitHub requests. Any unexpected call (including
 // changing auth or enabling a repository feature) fails the test during cleanup.
@@ -33,6 +33,18 @@ case "$1 $2" in
     printf 'HTTP/2 200\\r\\nx-oauth-scopes: %s\\r\\n\\r\\n{}\\n' "$scopes" ;;
   "api graphql")
     case "$*" in
+      *NorthstarMembership*)
+        case "$*" in
+          *owner=acme*name=demo*number=42*--paginate*--slurp*) ;;
+          *) echo "$*" >> "$FIXTURE/unexpected"; exit 1 ;;
+        esac
+        if [ -f "$FIXTURE/membership" ]; then cat "$FIXTURE/membership"; exit 0; fi
+        items='[]'
+        if [ -f "$FIXTURE/attached" ]; then
+          items='[{"id":"PVTI_example","isArchived":false,"project":{"id":"PVT_selected","url":"https://github.com/users/acme/projects/7"}}]'
+        fi
+        echo '[{"data":{"repository":{"nameWithOwner":"acme/demo","issue":{"number":42,"projectItems":{"nodes":'"$items"',"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}]'
+        exit 0 ;;
       *mutation*) echo "$*" >> "$FIXTURE/unexpected"; exit 1 ;;
     esac
     if [ "$SCENARIO" = no-scope ]; then
@@ -45,7 +57,11 @@ case "$1 $2" in
     if [ "$SCENARIO" = read-only ]; then canUpdate=false; fi
     if [ "$SCENARIO" = public-project ]; then public=true; fi
     if [ "$SCENARIO" = wrong-owner ]; then owner=other; fi
-    printf '{"data":{"repository":{"projectsV2":{"nodes":[{"number":7,"title":"Roadmap","url":"https://github.com/users/%s/projects/7","closed":false,"public":%s,"viewerCanUpdate":%s}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}\\n' "$owner" "$public" "$canUpdate" ;;
+    if [ "$SCENARIO" = same-number ]; then
+      echo '{"data":{"repository":{"projectsV2":{"nodes":[{"id":"PVT_other","number":7,"title":"Other","url":"https://github.com/users/other/projects/7","closed":false,"public":false,"viewerCanUpdate":true},{"id":"PVT_selected","number":7,"title":"Roadmap","url":"https://github.com/users/acme/projects/7","closed":false,"public":false,"viewerCanUpdate":true}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}'
+      exit 0
+    fi
+    printf '{"data":{"repository":{"projectsV2":{"nodes":[{"id":"PVT_selected","number":7,"title":"Roadmap","url":"https://github.com/users/%s/projects/7","closed":false,"public":%s,"viewerCanUpdate":%s}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}\\n' "$owner" "$public" "$canUpdate" ;;
   "api repos/acme/demo/milestones?state=all") echo '[]' ;;
   "pr list"|"release list") echo '[]' ;;
   "api repos/acme/demo/pulls/14") echo 'acme/demo' ;;
@@ -72,7 +88,8 @@ case "$1 $2" in
     case "$SCENARIO" in
       add-failed) echo "Cannot add item" >&2; exit 1 ;;
       missing-id) echo '{}' ;;
-      *) echo '{"id":"PVTI_example"}' ;;
+      unconfirmed-add) echo '{"id":"PVTI_example"}' ;;
+      *) touch "$FIXTURE/attached"; echo '{"id":"PVTI_example"}' ;;
     esac ;;
   *) echo "$*" >> "$FIXTURE/unexpected"; exit 1 ;;
 esac
@@ -278,6 +295,14 @@ fi
   const saved = parseRegistryMarkdown(git(f.remote, 'show', `${DEFAULT_ROADMAP_REF}:Roadmap-Registry.md`));
   assert.equal(saved.steps[0]?.github.project_item_id, null);
   assert.deepEqual(f.completed, [false]);
+
+  fs.unlinkSync(path.join(hooks, 'pre-receive'));
+  const baseRevision = git(f.remote, 'rev-parse', DEFAULT_ROADMAP_REF);
+  const retry = f.runtime.syncAllSurfaces({ ...project, registry: saved, baseRevision });
+  assert.ok(retry.ok);
+  assert.equal(f.writes().filter(line => line.startsWith('project item-add')).length, 1);
+  const recovered = parseRegistryMarkdown(git(f.remote, 'show', DEFAULT_ROADMAP_REF + ':Roadmap-Registry.md'));
+  assert.equal(recovered.steps[0]?.github.project_item_id, 'PVTI_example');
 });
 
 test('private Free setup skips Wiki enablement and browser prompts across branch operations', (t) => {
@@ -485,4 +510,58 @@ test('an explicit tier decision replaces the prior tier but cannot resolve unrel
   existingIssue(['tier:critical', 'horizon:next']);
   assert.match(JSON.stringify(await decide()), /updated-issue/);
   assert.match(fs.readFileSync('edit', 'utf8'), /--remove-label\ntier:critical/);
+});
+
+const selected = { id: 'PVTI_existing', isArchived: false, project: { id: 'PVT_selected', url: 'https://github.com/users/acme/projects/7' } };
+type MembershipItem = typeof selected;
+interface MembershipPage {
+  readonly data: { readonly repository: {
+    readonly nameWithOwner: string;
+    readonly issue: { readonly number: number; readonly projectItems: {
+      readonly nodes: readonly MembershipItem[];
+      readonly pageInfo: { readonly hasNextPage: boolean; readonly endCursor: string | null };
+    } };
+  } };
+}
+function membershipPage(nodes: readonly MembershipItem[], nameWithOwner = repo, more = false): MembershipPage {
+  return { data: { repository: { nameWithOwner, issue: { number: 42, projectItems: {
+    nodes, pageInfo: { hasNextPage: more, endCursor: more ? 'next' : null },
+  } } } } };
+}
+
+test('sync reuses the selected board item on page two without a saved backlink', t => {
+  const f = fixture(t, 'same-number');
+  existingIssue([]);
+  const other = { ...selected, id: 'other', project: { id: 'PVT_other', url: 'https://github.com/users/other/projects/7' } };
+  fs.writeFileSync('membership', JSON.stringify([membershipPage([other], repo, true), membershipPage([selected])]));
+  const result = f.runtime.syncAllSurfaces({ ...project, registry: f.registry });
+  assert.ok(result.ok && 'projects' in result);
+  assert.deepEqual(result.projects, [{ action: 'synced-project-item', id: 'rm-001', project: '7', issueUrl, itemId: selected.id }]);
+  assert.ok(!f.writes().some(line => line.startsWith('project item-add')));
+});
+
+for (const [name, pages] of [
+  ['wrong repository', [membershipPage([], 'elsewhere/demo')]],
+  ['incomplete', [membershipPage([], repo, true)]],
+  ['archived', [membershipPage([{ ...selected, isArchived: true }])]],
+  ['duplicate', [membershipPage([selected, { ...selected, id: 'duplicate' }])]],
+  ['partial GraphQL', [{ ...membershipPage([]), errors: [{ message: 'denied' }] }]],
+] as const) {
+  test(`sync stops before writes on ${name} project membership`, t => {
+    const f = fixture(t, 'ok');
+    existingIssue([]);
+    fs.writeFileSync('membership', JSON.stringify(pages));
+    const result = f.runtime.syncAllSurfaces({ ...project, registry: f.registry });
+    assert.equal(result.ok, false);
+    assertNoWrites(f);
+  });
+}
+
+test('sync does not store an item ID until readback confirms the attachment', t => {
+  const f = fixture(t, 'unconfirmed-add');
+  const result = f.runtime.syncAllSurfaces({ ...project, registry: f.registry });
+  assert.ok(!result.ok && 'error' in result);
+  assert.match(result.error ?? '', /readback/i);
+  const saved = parseRegistryMarkdown(git(f.remote, 'show', DEFAULT_ROADMAP_REF + ':Roadmap-Registry.md'));
+  assert.equal(saved.steps[0]?.github.project_item_id, null);
 });
