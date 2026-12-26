@@ -34,6 +34,7 @@ case "$1 $2" in
     printf 'HTTP/2 200\\r\\nx-oauth-scopes: %s\\r\\n\\r\\n{}\\n' "$scopes" ;;
   "api graphql")
     case "$*" in
+      *NorthstarIssueFacts*) cat "$FIXTURE/facts" || exit 1; exit 0 ;;
       *NorthstarMembership*)
         case "$*" in
           *owner=acme*name=demo*number=42*--paginate*--slurp*) ;;
@@ -706,3 +707,47 @@ test('a locked step with an unfamiliar status cannot write other fields', t => {
   assertNoWrites(f);
   assert.deepEqual(board.writes, []);
 });
+
+for (const scenario of ['complete', 'inaccessible child', 'foreign blocker', 'partial', 'wrong repository', 'denied'] as const) {
+  test(`issue harvest separates hierarchy and blockers with ${scenario} data`, t => {
+    const f = fixture(t, 'free');
+    const issues = [42, 43, 44].map((number, index) => ({
+      number, state: 'OPEN', labels: [{ name: 'agent:codex' }], body: `<!-- roadmap-id: rm-00${index + 1} -->`,
+    }));
+    fs.writeFileSync('issues', JSON.stringify(issues));
+    const node = (number: number, nameWithOwner = repo) => ({ number, repository: { nameWithOwner } });
+    const connection = <T,>(...nodes: T[]) => ({ nodes, totalCount: nodes.length, pageInfo: { hasNextPage: false } });
+    const issue = {
+      number: 42, parent: node(43), subIssues: connection(scenario === 'inaccessible child' ? null : node(45)),
+      blockedBy: scenario === 'foreign blocker' ? connection(node(43, 'other/demo')) :
+        { ...connection(node(44, 'ACME/Demo')), pageInfo: { hasNextPage: scenario === 'partial' } },
+      issueType: { name: 'Task' },
+      assignees: connection({ login: 'alex' }), milestone: { title: 'Launch' },
+      closedByPullRequestsReferences: connection({ ...node(52), state: 'MERGED', mergeCommit: { oid: 'a'.repeat(40) } }),
+    };
+    if (scenario !== 'denied') fs.writeFileSync('facts', JSON.stringify({ data: { repository: {
+      nameWithOwner: scenario === 'wrong repository' ? 'other/demo' : repo, i42: issue,
+    } } }));
+    const result = f.runtime.harvest(project);
+    assert.ok(result.ok && 'github' in result);
+    const facts = result.github.issueFacts?.find(item => item.number === 42);
+    assert.ok(facts);
+    if (scenario === 'denied' || scenario === 'wrong repository') {
+      assert.equal(facts.blockedBy, undefined);
+      assert.equal(facts.blockerStepIDs, undefined);
+      assert.ok(facts.unread.includes('blockedBy'));
+    } else {
+      assert.deepEqual(facts.parent, [{ repo, number: 43 }]);
+      const unavailable = scenario === 'foreign blocker' || scenario === 'partial';
+      assert.deepEqual(facts.blockerStepIDs, unavailable ? undefined : ['rm-003']);
+      assert.equal(facts.unread.includes('blockedBy'), unavailable);
+      assert.deepEqual(facts.assignees, ['alex']);
+      assert.equal(facts.type, 'Task');
+      assert.equal(facts.milestone, 'Launch');
+      assert.deepEqual(facts.pullRequests, [{ repo, number: 52, state: 'merged', mergeCommit: 'a'.repeat(40) }]);
+      assert.deepEqual(facts.subIssues, scenario === 'inaccessible child' ? undefined : [{ repo, number: 45 }]);
+      assert.equal(facts.unread.includes('subIssues'), scenario === 'inaccessible child');
+    }
+    assertNoWrites(f);
+  });
+}

@@ -6,8 +6,8 @@ status: stable
 tags: [reference, mcp, cli, tools]
 generated:
   by: process:codex
-  at: "2026-12-26T02:09:00Z"
-stale_after: "2027-06-11T20:20:00Z"
+  at: "2026-12-26T02:19:00Z"
+stale_after: "2027-06-24T02:19:00Z"
 ---
 
 # MCP Tools & CLI Reference
@@ -64,6 +64,10 @@ Start with `northstar_status`. Status, initialization, harvest and sync report a
 3. Recheck after approved changes. Read `preflight.ready` for full readiness and `preflight.canProceed` to see whether setup allows live changes. A successful read or preview does not establish write access.
 
 Live initialization and sync stop before writing when gaps remain unresolved. Use `--dry-run` or MCP `dry_run: true` to inspect a plan. Use `--allow-partial` or MCP `allow_partial: true` only after the user explicitly accepts the listed optional omissions. Required access still applies. A live full sync needs Issues. An unresolved explicit project blocks even a preview.
+
+For each issue with a roadmap marker, harvest returns a read-only entry in `github.issueFacts`. Check `parent` and `subIssues` for hierarchy. Only `blockedBy` contributes to `blockerStepIDs`, which maps blockers to roadmap markers in this repository. The entry also includes issue type, assignee logins, milestone and linked closing pull requests. A merged pull request alone does not establish shipment.
+
+Check each entry’s `unread` list before using its fields. An empty list of links means GitHub returned none. A missing field can mean denied access, an incomplete connection (including more than 100 entries), or a reference outside this repository. Preserve existing links in those cases.
 
 Harvest reads the roadmap without importing human Wiki edits. If preflight reports a pending trajectory edit, review it, run `northstar reconcile` and harvest again before planning against the updated revision. If GitHub denies an explicit Wiki enablement request, initialization stops before creating the roadmap or labels.
 
