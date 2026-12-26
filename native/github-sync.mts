@@ -1,6 +1,7 @@
 // Compares the saved roadmap with what the host read from GitHub, and plans what each side takes from the other.
 // It decides one field of one step at a time. A value that was not read never causes a change.
 
+import { criteriaText } from '../lib/core/issue-body.mts';
 import { blockerDelta, blockerSteps, issueKey as refKey } from '../lib/core/issue-links.mts';
 import { projectWord as wordKey, projectOptions, fieldDelta } from '../lib/core/project-fields.mts';
 import { compareIssueLabels } from '../lib/core/eip-orchestration.mts';
@@ -266,13 +267,10 @@ function needsIssue({ id, status, tier }: Step): boolean {
 
 /** Text from a step cannot start or end one of Northstar's markers. */
 const plainText = (text: string): string => text.replaceAll('<!--', '&lt;!--');
-const criteriaText = ({ exitCriteria }: Step): string =>
-  ['## Exit criteria', '', ...(exitCriteria.length > 0 ? exitCriteria.map((text) => `- ${plainText(text).replace(/\s+/g, ' ').trim()}`) : ['None yet.'])].join('\n');
-
 function issueBody(step: Step): string {
   return [
     `<!-- roadmap-id: ${step.id} -->`, '<!-- northstar:managed -->', '', ...(step.summary ? [plainText(step.summary), ''] : []),
-    '<!-- northstar:criteria -->', criteriaText(step), '<!-- /northstar:criteria -->', '',
+    '<!-- northstar:criteria -->', criteriaText(step.exitCriteria), '<!-- /northstar:criteria -->', '',
   ].join('\n');
 }
 
@@ -324,7 +322,7 @@ function writesFor({ pair: { step, issue }, values }: Decided, view: BoardView, 
     if (add.length + remove.length > 0) writes.push({ set_blockers: { issue: target, expected: issue.blockedBy, add, remove } });
   }
   const [criteria] = issue.criteria ?? [];
-  const next = criteriaText(step);
+  const next = criteriaText(step.exitCriteria);
   if (criteria !== undefined && criteria.replaceAll('\r\n', '\n') !== next) writes.push({ set_criteria: { issue: target, expected: criteria, next } });
   return writes;
 }
