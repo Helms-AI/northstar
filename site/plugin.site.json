@@ -71,7 +71,7 @@
     {
       "kind": "mcp",
       "name": "northstar (11 tools)",
-      "summary": "Zero-dependency strict TypeScript MCP stdio server: status, init, reconcile, harvest, validate, render, merge, step_upsert, sync, swarm_statement, webhook_route."
+      "summary": "Harvest issue hierarchy, blockers, assignees, milestones and closing pull requests. Inspect unread fields before making roadmap decisions."
     }
   ],
   "quickstart": [

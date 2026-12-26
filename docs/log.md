@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- [Harvest](reference/mcp-and-cli.md) reports issue hierarchy, blockers, metadata and closing pull requests separately and identifies unread fields.
+
 - [Project field sync](reference/mcp-and-cli.md#reconcile-project-fields) recognizes Done for a previously shipped step during harvest and reopen previews.
 
 - [Project field sync](reference/mcp-and-cli.md#reconcile-project-fields) reads the selected board, checks workflow and iteration availability, verifies field writes and supports optional status updates.
