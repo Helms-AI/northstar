@@ -48,6 +48,8 @@ import { ProjectGraph } from './project-graphql.mts';
 import { ProjectSync, parseSchedule, type Schedule } from './project-sync.mts';
 import { ensureMembership, readMembership } from './project-membership.mts';
 import { parseIssueEdits, reconcileIssues, type IssueEdit } from './issue-edits.mts';
+import { refreshIssueBody } from '../core/issue-body.mts';
+import { evidenceFor, readReleases, type HarvestedIssue } from './release-evidence.mts';
 import { readIssueFacts } from './issue-facts.mts';
 import { type GitHubProbe, checkRepository, privateWikiPlanLimited, type CheckOptions, type RepositoryFeatures, type RepositoryPreflight } from './github-readiness.mts';
 import {
@@ -93,6 +95,17 @@ function runExec(
     }
     throw new Error(`${cmd} ${args.slice(0, 3).join(' ')} failed: ${stderr}`);
   }
+}
+
+function unchangedBody(repo: string, number: number, body: string, probe: GitHubProbe): boolean {
+  const result = probe(['issue', 'view', String(number), '--repo', repo, '--json', 'number,url,body']);
+  if (!result.ok) return false;
+  try {
+    const current: unknown = JSON.parse(result.stdout);
+    return !!current && typeof current === 'object' && 'number' in current && current.number === number &&
+      'url' in current && typeof current.url === 'string' && current.url.toLowerCase() === `https://github.com/${repo.toLowerCase()}/issues/${number}` &&
+      'body' in current && current.body === body;
+  } catch { return false; }
 }
 
 interface IssueSnapshot extends ReconcileIssueInput {
@@ -735,12 +748,8 @@ export class NorthstarRuntimeFacade {
     );
     const prs = prsRes.ok && prsRes.stdout ? (JSON.parse(prsRes.stdout) as unknown[]) : [];
 
-    const releasesRes = runExec(
-      'gh',
-      ['release', 'list', '--repo', info.repo, '--limit', '10', '--json', 'tagName,name,publishedAt,isLatest'],
-      { cwd: repoPath, allowFail: true },
-    );
-    const releases = releasesRes.ok && releasesRes.stdout ? (JSON.parse(releasesRes.stdout) as unknown[]) : [];
+    const releaseIndex = readReleases(info, args => runExec('gh', args, { cwd: repoPath, allowFail: true }));
+    const releases = releaseIndex?.releases ?? [];
 
     const snapshot = readIssues(info.repo, repoPath);
     const issues = snapshot ?? [];
@@ -749,7 +758,12 @@ export class NorthstarRuntimeFacade {
       const id = extractRoadmapIdFromBody(issue.body ?? '');
       if (id) linked.set(issue.number, id);
     }
-    const issueFacts = readIssueFacts(info, linked, args => runExec('gh', args, { cwd: repoPath, allowFail: true }));
+    const issueFacts = readIssueFacts(info, linked, args => runExec('gh', args, { cwd: repoPath, allowFail: true }))
+      .map((issue): HarvestedIssue => {
+        const stepID = linked.get(issue.number);
+        if (!stepID) throw new Error(ISOLATION_ERROR);
+        return { ...issue, stepID, evidence: evidenceFor(issue, releaseIndex) };
+      });
 
     const milestonesRes = runExec('gh', ['api', `repos/${info.repo}/milestones?state=all`], { allowFail: true });
     const milestones = milestonesRes.ok && milestonesRes.stdout ? (JSON.parse(milestonesRes.stdout) as Record<string, unknown>[]) : [];
@@ -797,7 +811,8 @@ export class NorthstarRuntimeFacade {
     return {
       ok: loaded.ok,
       pendingImport: loaded.pendingImport === true,
-      evidenceAvailable: !boardError && commitsRes.ok && prsRes.ok && releasesRes.ok && snapshot !== null && milestonesRes.ok && discussionsData.ok &&
+      evidenceAvailable: !boardError && commitsRes.ok && prsRes.ok && releaseIndex !== undefined &&
+        issueFacts.every(issue => issue.pullRequests !== undefined) && snapshot !== null && milestonesRes.ok && discussionsData.ok &&
         registry.steps.every(step => (step.github.issue === null || issues.some(issue =>
           issue.number === step.github.issue && extractRoadmapIdFromBody(issue.body ?? '') === step.id)) &&
           (step.github.discussion === null || discussionsData.discussions.some(disc =>
@@ -1096,6 +1111,7 @@ export class NorthstarRuntimeFacade {
       return { ok: false as const, repo: info.repo, preflight, error: 'Unable to verify existing issues and labels. Issue sync stopped to avoid duplicates.' };
     }
     const labelChanges = new Map<string, LabelComparison>();
+    const issueByNumber = new Map(existingIssues.map(issue => [issue.number, issue]));
     const closedIssues = new Set(existingIssues.filter(issue => issue.state === 'CLOSED').map(issue => issue.number));
     const existingIssueByStep = new Map<string, number>();
     for (const iss of existingIssues) {
@@ -1312,18 +1328,29 @@ export class NorthstarRuntimeFacade {
           if (res.ok) existingMilestones.push({ title: cmd.title });
         }
       } else if (cmd.kind === 'UpsertIssue') {
-        const bodyScan = this.spi.dlp.scanPayloadMap({ [`issue:${cmd.stepId}`]: cmd.body });
+        const step = registry.steps.find(s => s.id === cmd.stepId);
+        const original = cmd.issueNumber === null ? undefined : issueByNumber.get(cmd.issueNumber);
+        const previous = original?.body ?? '';
+        const body = refreshIssueBody(previous, cmd.body, step?.exit_criteria ?? []);
+        checkPayload(info.repo, body);
+        const bodyScan = this.spi.dlp.scanPayloadMap({ [`issue:${cmd.stepId}`]: body });
         if (!bodyScan.ok) {
           return { ok: false as const, error: `Secret/path leak in issue body for ${cmd.stepId}`, findings: bodyScan.findings };
         }
-        const step = registry.steps.find((s) => s.id === cmd.stepId);
         if (cmd.issueNumber !== null) {
-          if (effectiveDryRun || !shouldPush) {
+          const changes = labelChanges.get(cmd.stepId);
+          if (!changes) return { ok: false as const, error: ISOLATION_ERROR };
+          const unchanged = original?.title === cmd.title && previous === body &&
+            !changes.add.length && !changes.remove.length;
+          if (unchanged && (!cmd.closeAsCompleted || closedIssues.has(cmd.issueNumber))) {
+            issueActions.push({ action: 'unchanged-issue', id: cmd.stepId, issue: cmd.issueNumber });
+          } else if (effectiveDryRun || !shouldPush) {
             issueActions.push({ action: 'would-update-issue', id: cmd.stepId, issue: cmd.issueNumber });
           } else {
-            const editArgs = ['issue', 'edit', String(cmd.issueNumber), '--repo', info.repo, '--title', cmd.title, '--body', cmd.body];
-            const changes = labelChanges.get(cmd.stepId);
-            if (!changes) return { ok: false as const, error: ISOLATION_ERROR };
+            if (!unchangedBody(info.repo, cmd.issueNumber, previous, probe)) {
+              return { ok: false as const, error: 'Issue body changed or unavailable. Harvest again before syncing ' + cmd.stepId };
+            }
+            const editArgs = ['issue', 'edit', String(cmd.issueNumber), '--repo', info.repo, '--title', cmd.title, '--body', body];
             for (const label of changes.add) editArgs.push('--add-label', label);
             for (const label of changes.remove) editArgs.push('--remove-label', label);
             const res = runExec('gh', editArgs, { allowFail: true });

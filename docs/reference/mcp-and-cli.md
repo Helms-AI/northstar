@@ -6,8 +6,8 @@ status: stable
 tags: [reference, mcp, cli, tools]
 generated:
   by: process:codex
-  at: "2026-12-26T03:17:00Z"
-stale_after: "2027-06-24T03:17:00Z"
+  at: "2026-12-26T03:32:00Z"
+stale_after: "2027-06-24T03:32:00Z"
 ---
 
 # MCP Tools & CLI Reference
@@ -70,6 +70,16 @@ For each issue with a roadmap marker, harvest returns a read-only entry in `gith
 Check each entry’s `unread` list before using its fields. An empty list of links means GitHub returned none. A missing field can mean denied access, an incomplete connection (including more than 100 entries), or a reference outside this repository. Preserve existing links in those cases.
 
 Harvest reads the roadmap without importing human Wiki edits. If preflight reports a pending trajectory edit, review it, run `northstar reconcile` and harvest again before planning against the updated revision. If GitHub denies an explicit Wiki enablement request, initialization stops before creating the roadmap or labels.
+
+### Review issue evidence
+
+Find the step by `stepID` in `github.issueFacts`. Compare its exit criteria with `evidence.mergedPullRequests` and `evidence.releaseTags`. Harvest checks linked closing pull requests and reads all pages of published releases. It matches release notes that mention the issue or a merged closing pull request by number or GitHub URL in this repository. A mention is a lead for review. It cannot prove that every criterion was met, change `shipped_evidence` or close the issue.
+
+A missing evidence field indicates an incomplete read. Check `evidenceAvailable` before review. An unread release page leaves release tags unavailable while verified PR numbers remain visible. Release descriptions stay out of the dossier.
+
+### Keep freeform links on issues
+
+Put notes and links to Wiki pages or Discussions outside the generated section, after `<!-- /northstar:managed -->`. Full sync retains surrounding text on the issue and carries forward Wiki and Discussion links from older generated sections. For issues created by the native provider, sync updates only the marked criteria section of the body. Sync skips an unchanged issue and checks the body again before editing. If the body changed, harvest again. Issue notes and checklists stay out of the roadmap registry.
 
 ### Reconcile issue edits
 

@@ -3,6 +3,7 @@
 // 100% browser-native strict TypeScript — zero Node.js imports.
 
 import { analyzeGraph } from './dag.mts';
+import { ISSUE_END, ISSUE_FOOTER } from './issue-body.mts';
 import {
   CORE_VERSION,
   DEFAULT_AUTONOMY_MODE,
@@ -646,7 +647,8 @@ export class IssueBodyRendererStrategy implements ArtifactRendererStrategy<{
       `- **Antigravity (Explorer):** ${s.consensus.antigravity || '_n/a_'}`,
       '',
       '---',
-      '_Edit this issue’s `tier:*`, `horizon:*`, or `status:*` labels to pin priorities — Northstar honors human edits automatically (`human_pin: true`)._',
+      ISSUE_FOOTER,
+      ISSUE_END,
       '',
     );
     return lines.join('\n');
