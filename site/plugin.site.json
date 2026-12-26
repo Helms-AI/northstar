@@ -71,7 +71,7 @@
     {
       "kind": "mcp",
       "name": "northstar (11 tools)",
-      "summary": "Harvest closing pull requests and issue details. Preview and verify approved changes to parents, blockers, issue types, assignees and milestones."
+      "summary": "Review merged pull requests and release mentions for each issue. Preview and verify approved changes to parents, blockers, issue types, assignees and milestones."
     }
   ],
   "quickstart": [

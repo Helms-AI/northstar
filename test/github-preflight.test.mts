@@ -44,6 +44,11 @@ case "$1 $2" in
         echo "$*" >> "$FIXTURE/mutations"
         if [ -f "$FIXTURE/next" ]; then mv "$FIXTURE/next" "$FIXTURE/facts"; fi
         echo '{}' ; exit 0 ;;
+      *NorthstarReleases*)
+        case "$*" in *--paginate*--slurp*) ;; *) exit 1 ;; esac
+        if [ -f "$FIXTURE/releases" ]; then cat "$FIXTURE/releases"
+        else echo '[{"data":{"repository":{"nameWithOwner":"acme/demo","releases":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}]'; fi
+        exit 0 ;;
       *NorthstarIssueFacts*) cat "$FIXTURE/facts" || exit 1; exit 0 ;;
       *NorthstarMembership*)
         case "$*" in
@@ -93,6 +98,15 @@ case "$1 $2" in
     if [ "$SCENARIO" = missing-issue ]; then echo "unconfirmed"; exit 0; fi
     echo 42 > "$FIXTURE/issue"
     echo "${issueUrl}" ;;
+  "issue view")
+    node -e '
+      const fs = require("node:fs");
+      const number = Number(process.argv[1]);
+      const file = ["latest", "pages", "issues"].find(name => fs.existsSync(name));
+      const rows = file ? fs.readFileSync(file,"utf8").trim().split("\\n").flatMap(line => JSON.parse(line)) : [];
+      const body = rows.find(row => row.number === number)?.body ?? "<!-- roadmap-id: rm-001 -->";
+      console.log(JSON.stringify({number, body, url:"https://github.com/acme/demo/issues/" + number}));
+    ' "$3" ;;
   "issue edit") printf "%s\\n" "$@" > "$FIXTURE/edit"; echo "issue edit" >> "$FIXTURE/writes" ;;
   "issue close") echo "issue close" >> "$FIXTURE/writes" ;;
   "project item-add")
@@ -878,4 +892,112 @@ test('MCP previews only canonical blockers and rejects unrelated publication inp
   assert.match(await call(false), /Review rm-001 blockedBy/);
   assert.doesNotMatch(await call(true, true), /planned/);
   assert.deepEqual(writes(), []);
+});
+
+test('harvest ties published releases to the issue and merged closing PRs without shipping the step', t => {
+  const f = fixture(t, 'free');
+  git(process.cwd(), 'commit', '--allow-empty', '-qm', 'Initial');
+  assert.ok(f.runtime.syncAllSurfaces({ ...project, projectNumber: 'none', registry: f.registry }).ok);
+  const pull = (number: number, state: string) => ({ number, state, repository: { nameWithOwner: repo } });
+  const nodes = [pull(52, 'MERGED'), pull(53, 'OPEN'), pull(54, 'CLOSED')];
+  const facts = JSON.stringify({ data: { repository: { nameWithOwner: repo, i42: {
+    number: 42, closedByPullRequestsReferences: { nodes, totalCount: nodes.length, pageInfo: { hasNextPage: false } },
+  } } } });
+  fs.writeFileSync('facts', facts);
+  const release = (tagName: string, description: string, isDraft = false) => ({
+    tagName, name: null, description, isDraft, isLatest: false, publishedAt: '2026-01-01T00:00:00Z',
+  });
+  const page = (entries: ReturnType<typeof release>[], more = false) => ({ data: { repository: {
+    nameWithOwner: repo, releases: { nodes: entries, pageInfo: { hasNextPage: more, endCursor: more ? 'next' : null } },
+  } } });
+  const first = page([release('v4.0.0', '#42', true),
+    release('v3.0.0', 'other/demo#42 https://github.com/other/demo/pull/52 #420 #53 #54')], true);
+  fs.writeFileSync('releases', JSON.stringify([first, page([
+    release('v2.0.0', 'Merged https://github.com/acme/demo/pull/52 and #52'),
+    release('v1.0.0', 'Fixed #42'),
+  ])]));
+  const result = f.runtime.harvest({ ...project, projectNumber: 'none' });
+  assert.ok(result.ok && 'github' in result);
+  assert.ok(result.evidenceAvailable);
+  fs.writeFileSync('facts', JSON.stringify({ errors: [{ message: 'Denied' }] }));
+  const denied = f.runtime.harvest({ ...project, projectNumber: 'none' });
+  assert.ok(denied.ok && 'github' in denied);
+  assert.equal(denied.evidenceAvailable, false);
+  assert.equal(denied.github.issueFacts[0]?.evidence.mergedPullRequests, undefined);
+  assert.equal(result.github.issueFacts[0]?.stepID, 'rm-001');
+  assert.deepEqual(result.github.issueFacts[0]?.evidence, {
+    mergedPullRequests: [52], releaseTags: ['v2.0.0', 'v1.0.0'],
+  });
+  assert.deepEqual(result.github.releases.map(item => item.tagName), ['v3.0.0', 'v2.0.0', 'v1.0.0']);
+  assert.doesNotMatch(JSON.stringify(result.github), /other\/demo/);
+  assert.equal(result.registry.steps[0]?.status, 'ready');
+  assert.deepEqual(result.registry.steps[0]?.shipped_evidence, []);
+  fs.writeFileSync('facts', facts);
+  fs.writeFileSync('releases', JSON.stringify([first]));
+  const partial = f.runtime.harvest({ ...project, projectNumber: 'none' });
+  assert.ok(partial.ok && 'github' in partial);
+  assert.equal(partial.evidenceAvailable, false);
+  assert.equal(partial.github.issueFacts[0]?.evidence.releaseTags, undefined);
+  assert.deepEqual(partial.github.issueFacts[0]?.evidence.mergedPullRequests, [52]);
+});
+
+test('repeated issue sync keeps freeform Wiki and Discussion links out of the registry', t => {
+  const f = fixture(t, 'free');
+  const wiki = '[Decision](https://github.com/acme/demo/wiki/Choices#scope)';
+  const discussion = 'https://github.com/acme/demo/discussions/17';
+  const note = '- [ ] Personal follow-up';
+  let body = `<!-- roadmap-id: rm-001 -->\n${wiki}\n${note}\n${discussion}`;
+  let baseRevision: string | undefined;
+  for (let i = 0; i < 2; i++) {
+    fs.writeFileSync('issues', JSON.stringify([{ number: 42, state: 'OPEN', labels: [], body }]));
+    const result = f.runtime.syncAllSurfaces({ ...project, registry: f.registry, baseRevision });
+    assert.ok(result.ok);
+    baseRevision = git(f.remote, 'rev-parse', DEFAULT_ROADMAP_REF);
+    const rendered = fs.readFileSync('edit', 'utf8').split('--body\n')[1]!.split(/\n--[a-z]/)[0]!;
+    for (const value of [wiki, discussion, note, '<!-- roadmap-id:', '## Metadata']) assert.equal(rendered.split(value).length, 2, value);
+    assert.doesNotMatch(git(f.remote, 'show', baseRevision + ':Roadmap-Registry.md'), /Personal follow-up|Choices|discussions\/17/);
+    if (i > 0) assert.equal(rendered, body);
+    body = rendered;
+  }
+});
+
+test('issue sync refuses a stale body before overwriting a new Discussion link', t => {
+  const f = fixture(t, 'free');
+  existingIssue([]);
+  fs.writeFileSync('latest', JSON.stringify([{ number: 42, body: '<!-- roadmap-id: rm-001 -->\nhttps://github.com/acme/demo/discussions/9' }]));
+  assert.equal(f.runtime.syncAllSurfaces({ ...project, registry: f.registry }).ok, false);
+  assert.ok(!f.writes().includes('issue edit'));
+});
+
+test('legacy managed issues retain inline links and trailing notes across refresh', t => {
+  const f = fixture(t, 'free');
+  const wiki = '[Design](https://github.com/acme/demo/wiki/Design)';
+  const after = 'Notes from [discussion](https://github.com/acme/demo/discussions/9)';
+  const body = ['<!-- roadmap-id: rm-001 -->', '<!-- northstar:managed -->', 'Old summary', wiki,
+    '## Metadata', '---', '_Edit this issue’s `tier:*`, `horizon:*`, or `status:*` labels to pin priorities — Northstar honors human edits automatically (`human_pin: true`)._', after].join('\n');
+  fs.writeFileSync('issues', JSON.stringify([{ number: 42, state: 'OPEN', labels: [], body }]));
+  assert.ok(f.runtime.syncAllSurfaces({ ...project, registry: f.registry }).ok);
+  const rendered = fs.readFileSync('edit', 'utf8');
+  assert.ok(rendered.includes(wiki) && rendered.includes(after));
+  assert.doesNotMatch(rendered, /Old summary/);
+});
+
+test('native criteria refresh preserves surrounding links and skips an identical issue edit', t => {
+  const f = fixture(t, 'free');
+  const prefix = '<!-- roadmap-id: rm-001 -->\n<!-- northstar:managed -->\n\n[Scope](../wiki/Scope)\n\n<!-- northstar:criteria -->\n';
+  const suffix = '\n<!-- /northstar:criteria -->\n[Notes](../discussions/7)\n';
+  const step = f.registry.steps[0]!;
+  const labels = ['roadmap:step', 'tier:' + step.tier, 'horizon:' + step.horizon, 'origin:swarm'].map(name => ({ name }));
+  const snapshot = (body: string): void => fs.writeFileSync('issues', JSON.stringify([{
+    number: 42, state: 'OPEN', title: '[rm-001] ' + step.title, labels, body,
+  }]));
+  snapshot(prefix + 'Old criteria' + suffix);
+  const options = { ...project, registry: f.registry, projectNumber: 'none' };
+  assert.ok(f.runtime.syncAllSurfaces(options).ok);
+  const next = prefix + '## Exit criteria\n\n- ' + step.exit_criteria[0] + suffix;
+  assert.ok(fs.readFileSync('edit', 'utf8').includes(next));
+  snapshot(next);
+  const baseRevision = git(f.remote, 'rev-parse', DEFAULT_ROADMAP_REF);
+  assert.ok(f.runtime.syncAllSurfaces({ ...options, baseRevision }).ok);
+  assert.equal(f.writes().filter(line => line === 'issue edit').length, 1);
 });
