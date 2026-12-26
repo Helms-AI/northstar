@@ -1,3 +1,4 @@
+import { parseIssueEdits } from './issue-edits.mts';
 import { parseSchedule, PROJECT_STATUSES } from './project-sync.mts';
 import { checkPayload, ISOLATION_ERROR, requireIsolation } from '../core/repository-isolation.mts';
 import { workspaceRepo, workspacePath } from './workspace.mts';
@@ -95,7 +96,7 @@ export function isReadOnlyMode(request?: RpcRequest | null, options?: RpcHandleO
 
 interface JsonSchemaProperty {
   readonly items?: JsonSchemaObject;
-  readonly type: 'string' | 'boolean' | 'number' | 'array' | 'object';
+  readonly type: 'string' | 'boolean' | 'number' | 'array' | 'object' | readonly ['string', 'boolean', 'array'];
   readonly description?: string;
   readonly enum?: readonly string[];
 }
@@ -514,6 +515,12 @@ function buildToolDefinitions(runtime: NorthstarRuntimeFacade, defaultCwd: strin
           autonomy_mode: { type: 'string', enum: AUTONOMY_MODES },
           promote_tiers: { type: 'array' },
           use_discussions: { type: 'boolean' },
+          issue_edits: { type: 'array', description: 'Only reconcile approved issue edits against the canonical base revision. Use dry_run to preview.',
+            items: { type: 'object', required: ['stepID', 'issue', 'field', 'expected', 'next'], additionalProperties: false, properties: {
+              stepID: { type: 'string' }, issue: { type: 'number' }, field: { type: 'string', enum: ['parent','blockedBy','assignees','milestone','type'] },
+              relatedIssue: { type: 'number' }, expected: { type: ['string', 'boolean', 'array'], description: 'Current name, membership boolean or list of assignee logins.' },
+              next: { type: ['string', 'boolean', 'array'], description: 'Approved name, membership boolean or list of assignee logins.' },
+            } } },
           project_status: { type: 'string', enum: PROJECT_STATUSES },
           project_schedule: { type: 'array', items: { type: 'object', required: ['stepID'], additionalProperties: false, properties: {
             stepID: { type: 'string' }, priority: { type: 'string' }, startDate: { type: 'string' }, targetDate: { type: 'string' }, iteration: { type: 'string' },
@@ -563,6 +570,7 @@ function buildToolDefinitions(runtime: NorthstarRuntimeFacade, defaultCwd: strin
           useDiscussions: a.use_discussions !== false,
           allowPartial: a.allow_partial === true,
           projectNumber: typeof a.project_number === 'string' ? a.project_number : null,
+          issueEdits: a.issue_edits === undefined ? undefined : parseIssueEdits(a.issue_edits),
           projectSchedule: a.project_schedule === undefined ? undefined : parseSchedule(a.project_schedule),
           projectStatus: a.project_status === undefined ? undefined : String(a.project_status),
           delta: (a.delta as Partial<MergeDelta> | undefined) ?? undefined,

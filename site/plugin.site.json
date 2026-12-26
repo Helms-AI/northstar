@@ -71,7 +71,7 @@
     {
       "kind": "mcp",
       "name": "northstar (11 tools)",
-      "summary": "Harvest issue hierarchy, blockers, assignees, milestones and closing pull requests. Inspect unread fields before making roadmap decisions."
+      "summary": "Harvest closing pull requests and issue details. Preview and verify approved changes to parents, blockers, issue types, assignees and milestones."
     }
   ],
   "quickstart": [

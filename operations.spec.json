@@ -470,6 +470,23 @@
           },
           "promote_tiers": { "type": "array" },
           "use_discussions": { "type": "boolean" },
+          "issue_edits": {
+            "type": "array",
+            "description": "Only reconcile approved issue edits against the canonical base revision. Use dry_run to preview.",
+            "items": {
+              "type": "object",
+              "required": ["stepID", "issue", "field", "expected", "next"],
+              "additionalProperties": false,
+              "properties": {
+                "stepID": { "type": "string" },
+                "issue": { "type": "number" },
+                "field": { "type": "string", "enum": ["parent", "blockedBy", "assignees", "milestone", "type"] },
+                "relatedIssue": { "type": "number" },
+                "expected": { "type": ["string", "boolean", "array"], "description": "Current name, membership boolean or list of assignee logins." },
+                "next": { "type": ["string", "boolean", "array"], "description": "Approved name, membership boolean or list of assignee logins." }
+              }
+            }
+          },
           "project_status": { "type": "string", "enum": ["ON_TRACK", "AT_RISK", "OFF_TRACK", "INACTIVE", "COMPLETE"] },
           "project_schedule": {
             "type": "array",
