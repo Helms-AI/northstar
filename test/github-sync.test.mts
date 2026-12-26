@@ -553,3 +553,13 @@ test('GitHub facts change no result of the earlier operations', () => {
   }
   assert.deepEqual(send('render_panel', { ...VALID_PARAMS.render_panel, facts }), send('render_panel', VALID_PARAMS.render_panel));
 });
+
+test('a copied board with ambiguous option names cannot select an arbitrary option ID', () => {
+  const fields = BOARD.fields.map(field => field.name !== 'Tier' ? field : {
+    ...field, options: [...(field.options ?? []), { id: 'copy', name: 'CRITICAL' }],
+  });
+  const issue = onBoard(makeIssue(11, 'rm-101'), { Tier: '' });
+  const result = plan(world([linked('rm-101', 11)], [issue], { board: { ...BOARD, fields } }));
+  assert.deepEqual(result.changes, []);
+  assert.ok(result.skipped.some(entry => entry.reason === 'ambiguous'));
+});
