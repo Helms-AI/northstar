@@ -6,8 +6,8 @@ status: stable
 tags: [reference, mcp, cli, tools]
 generated:
   by: process:codex
-  at: "2026-12-26T02:19:00Z"
-stale_after: "2027-06-24T02:19:00Z"
+  at: "2026-12-26T03:17:00Z"
+stale_after: "2027-06-24T03:17:00Z"
 ---
 
 # MCP Tools & CLI Reference
@@ -70,6 +70,22 @@ For each issue with a roadmap marker, harvest returns a read-only entry in `gith
 Check each entry’s `unread` list before using its fields. An empty list of links means GitHub returned none. A missing field can mean denied access, an incomplete connection (including more than 100 entries), or a reference outside this repository. Preserve existing links in those cases.
 
 Harvest reads the roadmap without importing human Wiki edits. If preflight reports a pending trajectory edit, review it, run `northstar reconcile` and harvest again before planning against the updated revision. If GitHub denies an explicit Wiki enablement request, initialization stops before creating the roadmap or labels.
+
+### Reconcile issue edits
+
+Pass a JSON array with `--issue-edits` on sync or use `issue_edits` in `northstar_sync`. This mode edits existing issues only. It leaves the roadmap branch, issue bodies, labels, discussions and board alone. Ordinary sync can set a milestone on creation and leaves existing issue milestones to GitHub.
+
+Supply the current registry and full base revision from harvest. Preview with `--dry-run` or `dry_run: true`. Review the returned `issueEdits` and submit the same inputs without dry run only after approval. Each entry names the canonical `stepID`, its GitHub number in `issue`, a `field`, the observed `expected` value and the approved `next` value.
+
+| Field | Values and constraints |
+| --- | --- |
+| `parent` | Give the parent’s number in `relatedIssue`. The subject is the child. Use false to true to attach or true to false to detach. Review removal separately before changing parents. |
+| `blockedBy` | Give the blocking number in `relatedIssue`. The next boolean must agree with the saved step’s `depends_on`. Other blockers stay in place. |
+| `assignees` | Supply full arrays of GitHub logins. An empty array clears assignments. Agent labels stay separate. |
+| `type` | Choose Epic, Feature, Task or Bug for the new type, or empty text to clear. |
+| `milestone` | Supply an existing milestone title or empty text to clear. |
+
+Both ends of a link must be unlocked steps in this repository. A stale value, missing marker, incomplete relationship or protected step stops the batch. Northstar checks the batch before writing, checks each planned edit again just before applying it and reads GitHub back. Earlier verified changes remain in place if a later edit fails. Harvest again and review the remaining changes. Retrying skips values already in place.
 
 ### Choose a GitHub project
 

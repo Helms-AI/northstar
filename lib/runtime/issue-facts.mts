@@ -1,3 +1,4 @@
+import { extractRoadmapIdFromBody } from '../core/eip-orchestration.mts';
 import { blockerSteps, issueKey, type IssueLink } from '../core/issue-links.mts';
 import type { GitHubProbe, RepositoryFeatures } from './github-readiness.mts';
 
@@ -90,8 +91,8 @@ function fields(issue: unknown, repo: string): Fields {
   };
 }
 
-function batch(info: RepositoryFeatures, numbers: readonly number[], probe: GitHubProbe): unknown {
-  const aliases = numbers.map(n => `i${n}:issue(number:${n}) { ${selection} }`);
+function batch(info: RepositoryFeatures, numbers: readonly number[], probe: GitHubProbe, verify = false): unknown {
+  const aliases = numbers.map(n => `i${n}:issue(number:${n}) { ${verify ? "id body" : ""} ${selection} }`);
   const query = `query NorthstarIssueFacts($owner:String!, $name:String!) {
     repository(owner:$owner,name:$name) { nameWithOwner ${aliases.join('\n')} }
   }`;
@@ -120,4 +121,22 @@ export function readIssueFacts(info: RepositoryFeatures, steps: ReadonlyMap<numb
     }
   }
   return facts;
+}
+
+export interface WriteTarget extends Fields {
+  readonly id: string;
+}
+
+export function verifiedTargets(info: RepositoryFeatures, steps: ReadonlyMap<number, string>, probe: GitHubProbe): Map<number, WriteTarget> {
+  const repository = batch(info, [...steps.keys()], probe, true);
+  const targets = new Map<number, WriteTarget>();
+  for (const [number, stepID] of steps) {
+    const node = property(repository, 'i' + number);
+    const id = text(node, 'id');
+    if (!id || property(node, 'number') !== number || extractRoadmapIdFromBody(text(node, 'body') ?? '') !== stepID) {
+      throw new Error('Issue identity changed or unavailable. Harvest again.');
+    }
+    targets.set(number, { id, ...fields(node, info.repo) });
+  }
+  return targets;
 }

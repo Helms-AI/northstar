@@ -47,6 +47,7 @@ import { resolveWikiMode, RoadmapStorageService, type CanonicalLoadResult, type 
 import { ProjectGraph } from './project-graphql.mts';
 import { ProjectSync, parseSchedule, type Schedule } from './project-sync.mts';
 import { ensureMembership, readMembership } from './project-membership.mts';
+import { parseIssueEdits, reconcileIssues, type IssueEdit } from './issue-edits.mts';
 import { readIssueFacts } from './issue-facts.mts';
 import { type GitHubProbe, checkRepository, privateWikiPlanLimited, type CheckOptions, type RepositoryFeatures, type RepositoryPreflight } from './github-readiness.mts';
 import {
@@ -67,11 +68,12 @@ interface ExecResult {
 function runExec(
   cmd: string,
   args: readonly string[],
-  options: { readonly cwd?: string | undefined; readonly allowFail?: boolean | undefined } = {},
+  options: { readonly cwd?: string | undefined; readonly allowFail?: boolean | undefined; readonly input?: string } = {},
 ): ExecResult {
   try {
     const stdout = execFileSync(cmd, [...args], {
       cwd: options.cwd,
+      input: options.input,
       encoding: 'utf8',
       stdio: ['pipe', 'pipe', 'pipe'],
       maxBuffer: 16 * 1024 * 1024,
@@ -112,7 +114,7 @@ function validIssue(value: unknown): value is IssueSnapshot {
 function readIssues(repo: string, cwd?: string): IssueSnapshot[] | null {
   const result = runExec('gh', ['api', `repos/${repo}/issues?state=all&per_page=100`, '--paginate', '--jq',
     '[.[] | select(.pull_request == null) | {number,title,body,state:(.state|ascii_upcase),labels:(.labels | map({name})),' +
-    'milestone:(if .milestone then {title:.milestone.title} else null end),url:.html_url,updatedAt:.updated_at}] | @json',
+    'url:.html_url,updatedAt:.updated_at} + (if has("milestone") then {milestone:(if .milestone == null then null else {title:.milestone.title} end)} else {} end)] | @json',
   ], { cwd, allowFail: true });
   if (!result.ok || !result.stdout) return null;
   const issues: IssueSnapshot[] = [];
@@ -981,6 +983,7 @@ export class NorthstarRuntimeFacade {
   }
 
   syncAllSurfaces(options: {
+    readonly issueEdits?: readonly IssueEdit[] | undefined;
     readonly projectSchedule?: readonly Schedule[] | undefined;
     readonly projectStatus?: string | undefined;
     readonly reviewId?: string | undefined;
@@ -1125,6 +1128,27 @@ export class NorthstarRuntimeFacade {
     }
     const selected = preflight.selectedBoard;
     const probe = (args: readonly string[]): ExecResult => runExec('gh', args, { cwd: options.repoPath, allowFail: true });
+    if (options.issueEdits !== undefined) {
+      if (!existingSnap.registry || !existingSnap.revision || existingSnap.revision !== options.baseRevision ||
+          existingSnap.registryParseError || options.projectSchedule || options.projectStatus !== undefined ||
+          options.delta || options.driftNotes || options.trajectoryProposals || options.questions || options.notes || options.focus ||
+          options.reviewId || options.transport || options.trajectory !== undefined || (shouldPush && !policy.allowsExistingIssueUpdate)) {
+        return { ok: false as const, error: 'Issue-only edits require the current canonical revision and no other changes.' };
+      }
+      const steps = existingSnap.registry.steps;
+      if (steps.some(step => step.github.issue !== null && existingIssueByStep.get(step.id) !== step.github.issue)) {
+        return { ok: false as const, error: ISOLATION_ERROR };
+      }
+      try {
+        const edits = parseIssueEdits(options.issueEdits);
+        if (!this.spi.dlp.scanPayloadMap({ issueEdits: JSON.stringify(edits) }).ok) {
+          return { ok: false as const, error: 'Issue edits failed payload checks.' };
+        }
+        return reconcileIssues({ info, probe, steps, edits, apply: shouldPush,
+          patch: (number, body) => runExec('gh', ['api', '--method', 'PATCH', `repos/${info.repo}/issues/${number}`, '--input', '-'],
+            { cwd: options.repoPath, allowFail: true, input: JSON.stringify(body) }).ok });
+      } catch { return { ok: false as const, error: 'Invalid issue edits.' }; }
+    }
     const memberships = new Map<number, string | null>();
     let board: ProjectSync | undefined;
     if ((!selected || !policy.allowsProjectSync) && (options.projectSchedule || options.projectStatus !== undefined)) {
@@ -1302,7 +1326,6 @@ export class NorthstarRuntimeFacade {
             if (!changes) return { ok: false as const, error: ISOLATION_ERROR };
             for (const label of changes.add) editArgs.push('--add-label', label);
             for (const label of changes.remove) editArgs.push('--remove-label', label);
-            if (cmd.milestone) editArgs.push('--milestone', cmd.milestone);
             const res = runExec('gh', editArgs, { allowFail: true });
             if (res.ok && cmd.closeAsCompleted && !closedIssues.has(cmd.issueNumber)) {
               const close = runExec('gh', ['issue', 'close', String(cmd.issueNumber), '--repo', info.repo, '--reason', 'completed'], { allowFail: true });

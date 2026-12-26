@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- [Issue edits](reference/mcp-and-cli.md#reconcile-issue-edits) preview and verify approved hierarchy, dependency and metadata changes independently of full sync.
+
 - [Harvest](reference/mcp-and-cli.md) reports issue hierarchy, blockers, metadata and closing pull requests separately and identifies unread fields.
 
 - [Project field sync](reference/mcp-and-cli.md#reconcile-project-fields) recognizes Done for a previously shipped step during harvest and reopen previews.
