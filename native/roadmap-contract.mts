@@ -144,7 +144,7 @@ export interface GitHubIssue extends IssueRef {
   readonly criteria?: readonly string[] | undefined;
   /** None or one: the issue's place on the chosen board. */
   readonly item?: readonly BoardItem[] | undefined;
-  /** Why fields are missing. A field that is named here counts as unread, even if it has a value. */
+  /** Why fields are missing. If labels, item, blockedBy or criteria is named here, it counts as unread, even if it has a value. */
   readonly unread: readonly Unread[];
 }
 
@@ -308,7 +308,7 @@ export interface GitHubSyncPlan {
   /** What Workshop takes from GitHub. Taking a value also pins the step. A step can also get its issue number here, which does not pin it. */
   readonly updates: readonly StepChange[];
   readonly decisions: readonly SyncDecision[];
-  /** What both sides already have. The host saves it as synced. It replaces older values of the same fields. */
+  /** What both sides already have, with the earlier dependencies that this plan could not compare. The host saves it as synced. It replaces older values of the same fields. */
   readonly agreed: readonly SyncedStep[];
   readonly skipped: readonly SkippedField[];
 }

@@ -289,7 +289,7 @@ GitHub never ships a step. A closed issue or a Shipped status is reported as `ne
 
 ### What a plan never does
 
-- It treats nothing as empty because it could not be read. Such a field is reported in `skipped`. A field named in `unread` counts as unread, even if the request also holds a value for it.
+- It treats nothing as empty because it could not be read. Such a field is reported in `skipped`. If `unread` names `labels`, `item`, `blockedBy`, `criteria` or the `board`, that field counts as unread, even if the request also holds a value for it.
 - It leaves a step alone when its issue shares a board item with another issue. The step is reported as `ambiguous`.
 - It uses an answer only for the same issue and the same options. Otherwise, it asks again.
 - It matches a linked issue by repository and number. A step without a link finds an issue in the project's repository by its marker, and only if the issue has the `roadmap:step` label.

@@ -334,7 +334,7 @@ function named(stepID: string, write: GitHubWrite): GitHubChange {
 }
 
 /** The fields that GitHub already shows with the decided value. */
-function agreedValues({ pair: { step }, values }: Decided, writes: readonly GitHubWrite[], { issueByStep }: Links): SyncValues {
+function agreedValues({ pair: { step, base }, values }: Decided, writes: readonly GitHubWrite[], { issueByStep }: Links): SyncValues {
   const agreed: { -readonly [K in SyncField]?: SyncValues[K] } = {};
   const labels = writes.flatMap((write) => ('set_labels' in write ? [...write.set_labels.add, ...write.set_labels.remove] : []));
   const fields = writes.flatMap((write) => ('set_field' in write ? [wordKey(write.set_field.name)] : []));
@@ -346,7 +346,10 @@ function agreedValues({ pair: { step }, values }: Decided, writes: readonly GitH
     Object.assign(agreed, valueOf(field, word));
   }
   // GitHub cannot show a dependency on a step without an issue. Counting it would make the next sync remove it.
-  if (values.dependsOn && !has('set_blockers') && JSON.stringify(values.dependsOn) === JSON.stringify(step.dependsOn)) agreed.dependsOn = values.dependsOn.filter((id) => issueByStep.has(id));
+  // An earlier value that this plan could not compare stays, because its issue can be back in the next plan.
+  if (values.dependsOn && !has('set_blockers') && JSON.stringify(values.dependsOn) === JSON.stringify(step.dependsOn)) {
+    agreed.dependsOn = [...values.dependsOn.filter((id) => issueByStep.has(id)), ...(base?.dependsOn ?? []).filter((id) => !issueByStep.has(id))];
+  }
   return agreed;
 }
 

@@ -396,6 +396,25 @@ test('dependencies follow the blockers of the linked issues', () => {
   assert.deepEqual([locked.updates, locked.changes, locked.decisions.map(({ options }) => options)], [[], [], [[{ dependsOn: [] }, { dependsOn: ['rm-101'] }]]]);
 });
 
+test('a dependency whose issue is missing for one round keeps its last value', () => {
+  const steps = (dependsOn: readonly string[]): readonly Step[] => [linked('rm-101', 11), linked('rm-104', 14, { dependsOn })];
+  const base = [synced('rm-104', 14, { dependsOn: ['rm-101'] })];
+  const blocker = makeIssue(11, 'rm-101');
+  const blocked = (...blockedBy: readonly IssueRef[]): GitHubIssue => makeIssue(14, 'rm-104', { blockedBy });
+  const stranger = { ...makeIssue(12, 'rm-999'), repo: 'invented/cafe', item: blocker.item };
+  for (const issues of [[blocked(ref(11))], [blocker, stranger, blocked(ref(11))]]) {
+    const missed = plan(world(steps(['rm-101']), issues), { synced: base });
+    quiet(missed);
+    const saved = missed.agreed.filter(({ stepID }) => stepID === 'rm-104');
+    assert.deepEqual(saved.map(({ dependsOn }) => dependsOn), [['rm-101']]);
+
+    const onGitHub = plan(world(steps(['rm-101']), [blocker, blocked()]), { synced: saved });
+    assert.deepEqual([onGitHub.updates, onGitHub.changes], [[{ id: 'rm-104', dependsOn: [], humanPin: true }], []]);
+    const inWorkshop = plan(world(steps([]), [blocker, blocked(ref(11))]), { synced: saved });
+    assert.deepEqual([inWorkshop.updates, inWorkshop.changes], [[], [{ id: 'rm-104:set_blockers', stepID: 'rm-104', set_blockers: { issue: ref(14), expected: [ref(11)], add: [], remove: [ref(11)] } }]]);
+  }
+});
+
 test('a board without a field or an option is reported and not changed', () => {
   const step = linked('rm-101', 11, { status: 'superseded' });
   const fields = BOARD.fields.filter(({ name }) => name !== 'Effort');
