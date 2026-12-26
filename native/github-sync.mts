@@ -1,6 +1,7 @@
 // Compares the saved roadmap with what the host read from GitHub, and plans what each side takes from the other.
 // It decides one field of one step at a time. A value that was not read never causes a change.
 
+import { blockerSteps, issueKey as refKey } from '../lib/core/issue-links.mts';
 import { projectWord as wordKey, projectOptions, fieldDelta } from '../lib/core/project-fields.mts';
 import { compareIssueLabels } from '../lib/core/eip-orchestration.mts';
 import { DEFAULT_PROMOTE_TIERS, EFFORTS, HORIZONS, STANDARD_LABELS, STATUSES, STEP_ID_PATTERN, TIERS, type RoadmapStep } from '../lib/core/types.mts';
@@ -21,7 +22,6 @@ const STEP_ID_FIELD = 'Step ID';
 const STEP_LABEL = 'roadmap:step';
 const STANDARD = new Set(STANDARD_LABELS.map(({ name }) => name));
 
-const refKey = ({ repo, number }: IssueRef): string => `${repo.toLowerCase()}#${number}`;
 const refOf = ({ repo, number }: IssueRef): IssueRef => ({ repo, number });
 const isLocked = ({ humanPin, status }: Step): boolean => humanPin || status === 'blocked' || status === 'parked';
 
@@ -159,7 +159,7 @@ interface Links {
 function mergeDependencies({ step, issue, base }: Pair, { issueByStep, stepByIssue }: Links): Outcome {
   if (!issue.blockedBy) return { kind: 'skip', reason: reasonFor(issue.unread, 'blockedBy') };
   const mine = new Set(step.dependsOn);
-  const theirs = new Set(issue.blockedBy.flatMap((ref) => stepByIssue.get(refKey(ref)) ?? []));
+  const theirs = new Set(blockerSteps(issue.blockedBy, stepByIssue));
   const last = new Set(base?.dependsOn);
   // Whatever one side added or removed since the last sync happens on the other side too.
   const kept = step.dependsOn.filter((id) => !issueByStep.has(id) || theirs.has(id) || !last.has(id));

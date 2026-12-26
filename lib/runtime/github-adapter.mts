@@ -47,6 +47,7 @@ import { resolveWikiMode, RoadmapStorageService, type CanonicalLoadResult, type 
 import { ProjectGraph } from './project-graphql.mts';
 import { ProjectSync, parseSchedule, type Schedule } from './project-sync.mts';
 import { ensureMembership, readMembership } from './project-membership.mts';
+import { readIssueFacts } from './issue-facts.mts';
 import { type GitHubProbe, checkRepository, privateWikiPlanLimited, type CheckOptions, type RepositoryFeatures, type RepositoryPreflight } from './github-readiness.mts';
 import {
   NorthstarSpiClient,
@@ -741,6 +742,12 @@ export class NorthstarRuntimeFacade {
 
     const snapshot = readIssues(info.repo, repoPath);
     const issues = snapshot ?? [];
+    const linked = new Map<number, string>();
+    for (const issue of issues) {
+      const id = extractRoadmapIdFromBody(issue.body ?? '');
+      if (id) linked.set(issue.number, id);
+    }
+    const issueFacts = readIssueFacts(info, linked, args => runExec('gh', args, { cwd: repoPath, allowFail: true }));
 
     const milestonesRes = runExec('gh', ['api', `repos/${info.repo}/milestones?state=all`], { allowFail: true });
     const milestones = milestonesRes.ok && milestonesRes.stdout ? (JSON.parse(milestonesRes.stdout) as Record<string, unknown>[]) : [];
@@ -784,7 +791,7 @@ export class NorthstarRuntimeFacade {
       keyDocs[rel] = document.slice(0, 6000);
     }
 
-    checkPayload(info.repo, { commits, prs, issues, releases, discussions: discussionsData.discussions, keyDocs });
+    checkPayload(info.repo, { commits, prs, issues, issueFacts, releases, discussions: discussionsData.discussions, keyDocs });
     return {
       ok: loaded.ok,
       pendingImport: loaded.pendingImport === true,
@@ -816,6 +823,7 @@ export class NorthstarRuntimeFacade {
       github: {
         prs,
         releases,
+        issueFacts,
         issuesCount: issues.length,
         roadmapIssues: issues.filter(
           (i) => (i.labels ?? []).some((l) => (typeof l === 'string' ? l : l.name) === 'roadmap:step') || Boolean(extractRoadmapIdFromBody(i.body ?? '')),
