@@ -10,6 +10,7 @@ import { NorthstarRuntimeFacade } from '../lib/runtime/github-adapter.mts';
 import { handleRpc } from '../lib/runtime/mcp-server.mts';
 import { AGENT_INVOCATION_CONTRACT } from '../lib/runtime/spi-port.mts';
 import { swarmProvider } from './swarm-fixtures.mts';
+import { ProjectFixture } from './project-fixture.mts';
 import { replaceEnv } from './test-env.mts';
 
 const repo = 'acme/demo';
@@ -107,7 +108,7 @@ function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8', input: '' }).trim();
 }
 
-function fixture(t: TestContext, scenario: Scenario): Fixture {
+function fixture(t: TestContext, scenario: Scenario, board = new ProjectFixture()): Fixture {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'northstar-preflight-'));
   const remote = path.join(dir, 'repo.git');
   const cwd = process.cwd();
@@ -139,6 +140,7 @@ function fixture(t: TestContext, scenario: Scenario): Fixture {
   git(remote, 'update-ref', 'refs/heads/main', git(remote, 'commit-tree', tree, '-m', 'Initial commit'));
 
   const runtime = new NorthstarRuntimeFacade({
+    projectProbe: board.probe,
     storageDeps: {
       branchRemoteUrlForRepo: () => remote,
       wikiRemoteUrlForRepo: () => path.join(dir, 'unused.wiki.git'),
@@ -564,4 +566,143 @@ test('sync does not store an item ID until readback confirms the attachment', t 
   assert.match(result.error ?? '', /readback/i);
   const saved = parseRegistryMarkdown(git(f.remote, 'show', DEFAULT_ROADMAP_REF + ':Roadmap-Registry.md'));
   assert.equal(saved.steps[0]?.github.project_item_id, null);
+});
+
+test('project fields converge after one failed write and do not repeat the status post', t => {
+  const board = new ProjectFixture();
+  const f = fixture(t, 'ok', board);
+  const options = { ...project, projectStatus: 'ON_TRACK', projectSchedule: [
+    { stepID: 'rm-001', priority: 'P1', startDate: '2099-01-02', targetDate: '2099-01-10', iteration: 'i1' },
+  ] } as const;
+  const preview = f.runtime.syncAllSurfaces({ ...options, registry: f.registry, dryRun: true });
+  assert.ok(preview.ok);
+  assert.deepEqual([board.writes, board.posts], [[], []]);
+  board.fail = 'Effort';
+  const first = f.runtime.syncAllSurfaces({ ...options, registry: f.registry });
+  assert.equal(first.ok, false);
+  assert.equal(board.values.get('Tier'), 'Tier-Critical');
+  assert.equal(board.posts.length, 0);
+  const retry = (): boolean => {
+    const baseRevision = git(f.remote, 'rev-parse', DEFAULT_ROADMAP_REF);
+    const registry = parseRegistryMarkdown(git(f.remote, 'show', DEFAULT_ROADMAP_REF + ':Roadmap-Registry.md'));
+    return f.runtime.syncAllSurfaces({ ...options, registry, baseRevision }).ok;
+  };
+  board.fail = '';
+  board.writes = [];
+  assert.ok(retry());
+  assert.deepEqual(board.writes, ['Effort']);
+  assert.equal(board.values.size, 9);
+  assert.equal(board.values.get('Iteration'), 'i1');
+  assert.equal(board.values.get('Priority'), 'Priority-P1');
+  assert.equal(board.values.get('Step ID'), 'rm-001');
+  assert.equal(board.posts.length, 1);
+  board.writes = [];
+  assert.ok(retry());
+  assert.deepEqual(board.writes, []);
+  assert.equal(board.posts.length, 1);
+});
+
+for (const mode of ['disabled', 'duplicate', 'incomplete', 'foreign', 'ended'] as const) {
+  test(`project sync refuses ${mode} board data before writes`, t => {
+    const board = new ProjectFixture();
+    const f = fixture(t, 'ok', board);
+    existingIssue([]);
+    fs.writeFileSync('attached', '');
+    const options = { ...project, registry: f.registry, projectSchedule: [{ stepID: 'rm-001', iteration: 'i1' }] };
+    assert.ok(f.runtime.syncAllSurfaces({ ...options, dryRun: true }).ok);
+    if (mode === 'ended') board.start = '2000-01-01';
+    else if (mode === 'foreign') board.issueRepo = 'elsewhere/demo';
+    else board[mode] = true;
+    const result = f.runtime.syncAllSurfaces(options);
+    assert.equal(result.ok, false);
+    assertNoWrites(f);
+    assert.deepEqual(board.writes, []);
+  });
+}
+
+test('harvest takes board edits as pins and exposes dates without changing the registry format', t => {
+  const board = new ProjectFixture();
+  const f = fixture(t, 'ok', board);
+  assert.ok(f.runtime.syncAllSurfaces({ ...project, registry: f.registry }).ok);
+  board.values.set('Horizon', 'Horizon-Later');
+  board.values.set('Target date', '2099-01-10');
+  const harvest = f.runtime.harvest(project);
+  assert.ok(harvest.ok && 'registry' in harvest);
+  assert.equal(harvest.registry.steps[0]?.horizon, 'later');
+  assert.equal(harvest.registry.steps[0]?.human_pin, true);
+  assert.match(JSON.stringify(harvest.github), /2099-01-10/);
+});
+
+test('a new item with a workflow default keeps its board status while other fields sync', t => {
+  const board = new ProjectFixture();
+  board.values.set('Status', 'Status-Todo');
+  const f = fixture(t, 'ok', board);
+  const result = f.runtime.syncAllSurfaces({ ...project, registry: f.registry });
+  assert.ok(result.ok);
+  assert.equal(board.values.get('Status'), 'Status-Todo');
+  assert.ok(!board.writes.includes('Status'));
+  assert.equal(board.values.get('Tier'), 'Tier-Critical');
+  const baseRevision = git(f.remote, 'rev-parse', DEFAULT_ROADMAP_REF);
+  const registry = parseRegistryMarkdown(git(f.remote, 'show', DEFAULT_ROADMAP_REF + ':Roadmap-Registry.md'));
+  board.writes = [];
+  assert.ok(f.runtime.syncAllSurfaces({ ...project, registry, baseRevision }).ok);
+  assert.deepEqual(board.writes, []);
+});
+
+test('a partial write on a changed field can be retried against the reviewed old value', t => {
+  const board = new ProjectFixture();
+  const f = fixture(t, 'ok', board);
+  assert.ok(f.runtime.syncAllSurfaces({ ...project, registry: f.registry }).ok);
+  const sync = (): boolean => {
+    const baseRevision = git(f.remote, 'rev-parse', DEFAULT_ROADMAP_REF);
+    const registry = parseRegistryMarkdown(git(f.remote, 'show', DEFAULT_ROADMAP_REF + ':Roadmap-Registry.md'));
+    registry.steps[0]!.effort = 'L';
+    return f.runtime.syncAllSurfaces({ ...project, registry, baseRevision }).ok;
+  };
+  board.fail = 'Effort';
+  assert.equal(sync(), false);
+  board.fail = '';
+  board.writes = [];
+  assert.ok(sync());
+  assert.deepEqual(board.writes, ['Effort']);
+});
+
+test('a pinned board edit waits for a person and keeps both sides intact', t => {
+  const board = new ProjectFixture();
+  const f = fixture(t, 'ok', board);
+  f.registry.steps[0]!.human_pin = true;
+  assert.ok(f.runtime.syncAllSurfaces({ ...project, registry: f.registry }).ok);
+  const baseRevision = git(f.remote, 'rev-parse', DEFAULT_ROADMAP_REF);
+  board.values.set('Tier', 'Tier-Moonshot');
+  const harvest = f.runtime.harvest(project);
+  assert.ok(harvest.ok && 'registry' in harvest);
+  assert.equal(harvest.registry.steps[0]?.tier, 'critical');
+  assert.ok(harvest.github.projectFields?.some(field => field.action === 'decision' && field.field === 'Tier'));
+  board.writes = [];
+  assert.equal(f.runtime.syncAllSurfaces({ ...project, registry: harvest.registry, baseRevision }).ok, false);
+  assert.deepEqual(board.writes, []);
+  assert.equal(git(f.remote, 'rev-parse', DEFAULT_ROADMAP_REF), baseRevision);
+});
+
+test('a board iteration that ends during attachment is not written', t => {
+  const board = new ProjectFixture();
+  const f = fixture(t, 'ok', board);
+  board.expireOnRecheck = true;
+  const options = { ...project, registry: f.registry, projectSchedule: [{ stepID: 'rm-001', iteration: 'i1' }] };
+  const result = f.runtime.syncAllSurfaces(options);
+  assert.equal(result.ok, false);
+  assert.ok(!board.writes.includes('Iteration'));
+});
+
+test('a locked step with an unfamiliar status cannot write other fields', t => {
+  const board = new ProjectFixture();
+  const f = fixture(t, 'ok', board);
+  existingIssue([]);
+  fs.writeFileSync('attached', '');
+  f.registry.steps[0]!.human_pin = true;
+  board.values.set('Status', 'Status-Todo');
+  const result = f.runtime.syncAllSurfaces({ ...project, registry: f.registry });
+  assert.equal(result.ok, false);
+  assertNoWrites(f);
+  assert.deepEqual(board.writes, []);
 });

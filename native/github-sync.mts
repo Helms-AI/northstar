@@ -1,6 +1,7 @@
 // Compares the saved roadmap with what the host read from GitHub, and plans what each side takes from the other.
 // It decides one field of one step at a time. A value that was not read never causes a change.
 
+import { projectWord as wordKey, projectOptions, fieldDelta } from '../lib/core/project-fields.mts';
 import { compareIssueLabels } from '../lib/core/eip-orchestration.mts';
 import { DEFAULT_PROMOTE_TIERS, EFFORTS, HORIZONS, STANDARD_LABELS, STATUSES, STEP_ID_PATTERN, TIERS, type RoadmapStep } from '../lib/core/types.mts';
 import {
@@ -22,8 +23,6 @@ const STANDARD = new Set(STANDARD_LABELS.map(({ name }) => name));
 
 const refKey = ({ repo, number }: IssueRef): string => `${repo.toLowerCase()}#${number}`;
 const refOf = ({ repo, number }: IssueRef): IssueRef => ({ repo, number });
-/** "In progress" on a board is "in-progress" in a roadmap. */
-const wordKey = (text: string): string => text.trim().toLowerCase().replace(/[\s_-]+/g, '-');
 const isLocked = ({ humanPin, status }: Step): boolean => humanPin || status === 'blocked' || status === 'parked';
 
 function wordOf(values: SyncValues, field: ChoiceField): string | undefined {
@@ -86,8 +85,14 @@ function openBoard({ board, unread }: GitHubFacts, skipped: SkippedField[]): Boa
   const fields = new Map<string, FieldView>();
   for (const name of [...CHOICE_FIELDS.map((field) => CHOICES[field].board), STEP_ID_FIELD]) {
     const kind = name === STEP_ID_FIELD ? 'text' : 'single-select';
-    const field = board?.fields.find((entry) => entry.kind === kind && wordKey(entry.name) === wordKey(name));
-    if (field) fields.set(name, { field, options: new Map((field.options ?? []).map((option) => [wordKey(option.name), option])) });
+    const matches = board?.fields.filter(entry => wordKey(entry.name) === wordKey(name)) ?? [];
+    const [field] = matches;
+    const options = projectOptions(field?.options ?? []);
+    if (matches.length > 1 || !options) {
+      skipped.push({ field: name, reason: 'ambiguous' });
+      continue;
+    }
+    if (field?.kind === kind) fields.set(name, { field, options });
     else if (board) skipped.push({ field: name, reason: 'no-field' });
   }
   return { board, unread: board ? undefined : unread.find(({ field }) => field === 'board')?.reason, fields };
@@ -295,7 +300,7 @@ function writesFor({ pair: { step, issue }, values }: Decided, view: BoardView, 
 
   const setField = (field: BoardField, next: string, optionID?: string): void => {
     const expected = boardValue(item, field);
-    if (!board || !issue.item || expected === next) return;
+    if (!board || !issue.item || !fieldDelta(expected, next)) return;
     writes.push({
       set_field: { boardID: board.id, issue: target, fieldID: field.id, name: field.name, next, ...(item ? { itemID: item.id, expected } : {}), ...(optionID === undefined ? {} : { optionID }) },
     });

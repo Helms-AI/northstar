@@ -1,3 +1,4 @@
+import { parseSchedule, PROJECT_STATUSES } from './project-sync.mts';
 import { checkPayload, ISOLATION_ERROR, requireIsolation } from '../core/repository-isolation.mts';
 import { workspaceRepo, workspacePath } from './workspace.mts';
 // Zero-dependency strict TypeScript stdio JSON-RPC 2.0 MCP server for Northstar.
@@ -93,6 +94,7 @@ export function isReadOnlyMode(request?: RpcRequest | null, options?: RpcHandleO
 }
 
 interface JsonSchemaProperty {
+  readonly items?: JsonSchemaObject;
   readonly type: 'string' | 'boolean' | 'number' | 'array' | 'object';
   readonly description?: string;
   readonly enum?: readonly string[];
@@ -344,12 +346,14 @@ function buildToolDefinitions(runtime: NorthstarRuntimeFacade, defaultCwd: strin
         properties: {
           repo_path: repoPathProp,
           repo: repoProp,
+          project_number: projectProp,
           commit_limit: { type: 'number', description: 'Maximum commits since last run (default 40).' },
           wiki: { type: 'string', enum: WIKI_PROJECTION_MODES },
         },
       },
       handler: (a) =>
         runtime.harvest({
+          projectNumber: typeof a.project_number === 'string' ? a.project_number : null,
           wikiMode: a.wiki === 'off' ? 'off' : 'auto',
           repoPath: typeof a.repo_path === 'string' ? path.resolve(a.repo_path) : defaultCwd,
           repo: typeof a.repo === 'string' ? a.repo : null,
@@ -510,6 +514,10 @@ function buildToolDefinitions(runtime: NorthstarRuntimeFacade, defaultCwd: strin
           autonomy_mode: { type: 'string', enum: AUTONOMY_MODES },
           promote_tiers: { type: 'array' },
           use_discussions: { type: 'boolean' },
+          project_status: { type: 'string', enum: PROJECT_STATUSES },
+          project_schedule: { type: 'array', items: { type: 'object', required: ['stepID'], additionalProperties: false, properties: {
+            stepID: { type: 'string' }, priority: { type: 'string' }, startDate: { type: 'string' }, targetDate: { type: 'string' }, iteration: { type: 'string' },
+          } } },
           project_number: projectProp,
           allow_partial: partialProp,
           delta: { type: 'object' },
@@ -555,6 +563,8 @@ function buildToolDefinitions(runtime: NorthstarRuntimeFacade, defaultCwd: strin
           useDiscussions: a.use_discussions !== false,
           allowPartial: a.allow_partial === true,
           projectNumber: typeof a.project_number === 'string' ? a.project_number : null,
+          projectSchedule: a.project_schedule === undefined ? undefined : parseSchedule(a.project_schedule),
+          projectStatus: a.project_status === undefined ? undefined : String(a.project_status),
           delta: (a.delta as Partial<MergeDelta> | undefined) ?? undefined,
           driftNotes: Array.isArray(a.drift_notes) ? (a.drift_notes as string[]) : undefined,
           trajectoryProposals: Array.isArray(a.trajectory_proposals) ? (a.trajectory_proposals as string[]) : undefined,

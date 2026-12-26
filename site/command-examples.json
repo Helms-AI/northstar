@@ -152,6 +152,16 @@
     "command": "node scripts/northstar.mts reconcile --dry-run",
     "mcp": "{\"name\":\"northstar_reconcile\",\"arguments\":{\"dry_run\":true}}"
   },
+  "harvest [--limit <n>] [--wiki auto|off] [--project <number|auto|none>]": {
+    "harnessPrompt": "Read project 7 and up to 20 recent commits. Show changes to pinned steps without writing to GitHub.",
+    "command": "node scripts/northstar.mts harvest --limit 20 --project 7",
+    "mcp": "{\"name\":\"northstar_harvest\",\"arguments\":{\"commit_limit\":20,\"project_number\":\"7\"}}"
+  },
+  "node scripts/northstar.mts sync --file Roadmap-Registry.md --mode full-auto --project 7 --dry-run \\\n  --project-schedule '[{\"stepID\":\"rm-101\",\"priority\":\"P1\",\"startDate\":\"2027-01-04\"}]' \\\n  --project-status ON_TRACK": {
+    "harnessPrompt": "Preview priority P1 and a January 4, 2027 start for rm-101 on project 7, including an On Track status post. Do not publish anything.",
+    "command": "node scripts/northstar.mts sync --file Roadmap-Registry.md --mode full-auto --project 7 --dry-run \\\n  --project-schedule '[{\"stepID\":\"rm-101\",\"priority\":\"P1\",\"startDate\":\"2027-01-04\"}]' \\\n  --project-status ON_TRACK",
+    "mcp": "{\"name\":\"northstar_sync\",\"arguments\":{\"registry_markdown\":\"<contents of Roadmap-Registry.md>\",\"project_number\":\"7\",\"autonomy_mode\":\"full-auto\",\"dry_run\":true,\"project_schedule\":[{\"stepID\":\"rm-101\",\"priority\":\"P1\",\"startDate\":\"2027-01-04\"}],\"project_status\":\"ON_TRACK\"}}"
+  },
   "harvest [--limit <n>] [--wiki auto|off]": {
     "harnessPrompt": "Collect evidence for the roadmap review, including up to 20 commits since the last run.",
     "command": "node scripts/northstar.mts harvest --limit 20",
