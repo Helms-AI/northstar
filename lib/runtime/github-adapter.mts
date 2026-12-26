@@ -44,6 +44,7 @@ import {
   type WikiProjectionMode,
 } from '../core/types.mts';
 import { resolveWikiMode, RoadmapStorageService, type CanonicalLoadResult, type StorageServiceDependencies } from './roadmap-storage.mts';
+import { ensureMembership, readMembership } from './project-membership.mts';
 import { checkRepository, privateWikiPlanLimited, type CheckOptions, type RepositoryFeatures, type RepositoryPreflight } from './github-readiness.mts';
 import {
   NorthstarSpiClient,
@@ -1086,6 +1087,18 @@ export class NorthstarRuntimeFacade {
     if (registry.steps.some(step => step.github.issue != null && existingIssueByStep.get(step.id) !== step.github.issue)) {
       return { ok: false as const, error: ISOLATION_ERROR };
     }
+    const selected = preflight.selectedBoard;
+    const probe = (args: readonly string[]): ExecResult => runExec('gh', args, { cwd: options.repoPath, allowFail: true });
+    const memberships = new Map<number, string | null>();
+    if (selected && policy.allowsProjectSync) {
+      for (const step of registry.steps) {
+        const number = step.github.issue;
+        if (number === null || step.status === 'superseded') continue;
+        const membership = readMembership(info, number, selected, probe);
+        if (!membership.ok) return membership;
+        memberships.set(number, membership.itemId);
+      }
+    }
     if (shouldPush) {
       for (const step of registry.steps) {
         if (step.status !== 'shipped' || verifiedShipments.has(step.id) ||
@@ -1290,32 +1303,20 @@ export class NorthstarRuntimeFacade {
           projectActions.push({ ...target, action: 'would-sync-project-item', issueUrl, pendingIssue: false });
           continue;
         }
-        const addRes = runExec('gh', ['project', 'item-add', cmd.projectNumber, '--owner', info.owner, '--url', issueUrl, '--format', 'json'], { allowFail: true });
-        if (!addRes.ok) {
-          projectActions.push({
-            ...target, action: 'project-sync-error', issueUrl,
-            error: `gh project item-add failed for ${cmd.stepId} on project ${cmd.projectNumber}.`,
-          });
+        if (!selected || String(selected.number) !== cmd.projectNumber) {
+          return { ok: false as const, error: ISOLATION_ERROR };
+        }
+        const attachment = ensureMembership(info, issueNumber, selected, memberships.get(issueNumber), probe);
+        if (!attachment.ok) {
+          projectActions.push({ ...target, action: 'project-sync-error', issueUrl, error: attachment.error });
           continue;
         }
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(addRes.stdout);
-        } catch {
-          parsed = null;
-        }
-        if (!parsed || typeof parsed !== 'object' || !('id' in parsed) || typeof parsed.id !== 'string' || !/^\S+$/.test(parsed.id)) {
-          projectActions.push({
-            ...target, action: 'project-sync-error', issueUrl,
-            error: `gh project item-add returned no valid project item ID for ${cmd.stepId} on project ${cmd.projectNumber}.`,
-          });
-          continue;
-        }
-        if (step.github.project_item_id !== parsed.id) {
-          step.github.project_item_id = parsed.id;
+        const { itemId } = attachment;
+        if (step.github.project_item_id !== itemId) {
+          step.github.project_item_id = itemId;
           backlinksChanged = true;
         }
-        projectActions.push({ ...target, action: 'synced-project-item', issueUrl, itemId: parsed.id });
+        projectActions.push({ ...target, action: 'synced-project-item', issueUrl, itemId });
       }
     }
 

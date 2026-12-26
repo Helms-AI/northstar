@@ -16,6 +16,7 @@ export interface RepositoryFeatures {
 }
 
 export interface LinkedProject {
+  readonly id: string;
   readonly number: number;
   readonly title: string;
   readonly url: string;
@@ -78,12 +79,13 @@ export interface RepositoryPreflight {
   readonly prompt: string | null;
   readonly projects: ProjectDiscovery;
   readonly selectedProject: number | null;
+  readonly selectedBoard: LinkedProject | null;
 }
 
 const QUERY = `query NorthstarProjects($owner: String!, $name: String!, $cursor: String) {
   repository(owner: $owner, name: $name) {
     projectsV2(first: 100, after: $cursor) {
-      nodes { number title url closed public viewerCanUpdate }
+      nodes { id number title url closed public viewerCanUpdate }
       pageInfo { hasNextPage endCursor }
     }
   }
@@ -91,6 +93,7 @@ const QUERY = `query NorthstarProjects($owner: String!, $name: String!, $cursor:
 
 function isProject(input: unknown): input is LinkedProject {
   return typeof input === 'object' && input !== null &&
+    'id' in input && typeof input.id === 'string' && /^\S+$/.test(input.id) &&
     'number' in input && typeof input.number === 'number' && Number.isSafeInteger(input.number) && input.number > 0 &&
     'title' in input && typeof input.title === 'string' &&
     'url' in input && typeof input.url === 'string' &&
@@ -168,7 +171,7 @@ export function checkRepository(repo: RepositoryFeatures, options: CheckOptions,
   const projects = discoverProjects(repo, probe);
   const selector = options.projectNumber;
   const requested = selector != null && selector !== 'none';
-  let selectedProject: number | null = null;
+  let selectedBoard: LinkedProject | null = null;
   if (selector !== 'none') {
     if (projects.access === 'disabled') add('projects', 'Enable Projects and link a GitHub project', requested);
     if (projects.access === 'unavailable') add('access', 'Resolve the GitHub Projects lookup failure and recheck repository links', requested);
@@ -190,12 +193,12 @@ export function checkRepository(repo: RepositoryFeatures, options: CheckOptions,
       else if (!eligible.length) add('link', 'Link a writable project with compatible visibility', requested);
       else if (selector === 'auto' && eligible.length > 1) add('link', 'Choose one linked project by number', true);
       else if (requested && !target) add('link', 'Select an open, writable linked project with compatible visibility', true);
-      else if (target && projects.access === 'available') selectedProject = target.number;
+      else if (target && projects.access === 'available') selectedBoard = target;
     }
   }
   const ready = findings.length === 0;
   const canProceed = ready || (options.allowPartial === true && !findings.some((item) => item.required));
   const prompt = ready ? null : 'May I complete the following GitHub setup for ' + repo.repo + '?\n' +
     findings.map((item) => '- ' + item.action).join('\n');
-  return { ready, canProceed, findings, prompt, projects, selectedProject };
+  return { ready, canProceed, findings, prompt, projects, selectedBoard, selectedProject: selectedBoard?.number ?? null };
 }
