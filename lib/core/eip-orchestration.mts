@@ -195,7 +195,17 @@ export function reconcileHumanPins(
       continue;
     }
     step.github.issue = issue.number;
-    if (issue.milestone?.title) step.github.milestone = issue.milestone.title;
+    const milestone = issue.milestone === null ? null : issue.milestone?.title;
+    if ((milestone === null && issue.milestone === null || typeof milestone === 'string' && milestone.trim()) &&
+        milestone !== step.github.milestone) {
+      if (step.human_pin || ['blocked', 'parked', 'shipped'].includes(step.status)) {
+        conflicted.add(id);
+        emitPin({ id, source: `issue#${issue.number}`, field: 'steering_conflict',
+          from: 'milestone:' + (step.github.milestone ?? ''), to: 'milestone:' + (milestone ?? '') });
+      } else {
+        step.github.milestone = milestone;
+      }
+    }
     const tiers = labelNames.filter(name => name.startsWith('tier:'));
     const horizons = labelNames.filter(name => name.startsWith('horizon:'));
     const parked = labelNames.includes('status:parked');
@@ -543,7 +553,7 @@ export class SyncCommandRouter {
     for (const step of options.registry.steps) {
       const existingNum = options.existingIssueByStep?.get(step.id) ?? step.github.issue;
       if (existingNum) stepToIssue[step.id] = existingNum;
-      if (step.github.milestone && !milestonesSeen.has(step.github.milestone)) {
+      if (!existingNum && step.github.milestone && !milestonesSeen.has(step.github.milestone)) {
         milestonesSeen.add(step.github.milestone);
         commands.push({ kind: 'EnsureMilestone', title: step.github.milestone });
       }
@@ -566,7 +576,7 @@ export class SyncCommandRouter {
           title: `[${step.id}] ${step.title}`,
           body: renderIssueBody(step, { repo: options.registry.repo, stepToIssue, pageUrls: options.pageUrls }),
           labels: labelsForStep(step),
-          milestone: step.github.milestone,
+          milestone: issueNum === null ? step.github.milestone : null,
           closeAsCompleted: step.status === 'shipped' && hasCompletionInputs(options.registry.repo, step),
           requiresApproval: issueNum === null && !policy.allowsNewIssueCreation,
         });

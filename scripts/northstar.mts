@@ -22,6 +22,7 @@ import {
   type WikiProjectionMode,
   normalizeStep,
 } from '../lib/core/types.mts';
+import { parseIssueEdits } from '../lib/runtime/issue-edits.mts';
 import { parseSchedule } from '../lib/runtime/project-sync.mts';
 import { NorthstarRuntimeFacade } from '../lib/runtime/github-adapter.mts';
 import { serveAgentBusExtension } from '../lib/runtime/agent-bus-extension.mts';
@@ -275,6 +276,7 @@ async function main(): Promise<void> {
     const trajectory =
       typeof flags.trajectory === 'string' ? fs.readFileSync(workspacePath(flags.trajectory), 'utf8') : undefined;
     const result = runtime.syncAllSurfaces({
+      issueEdits: flags['issue-edits'] === undefined ? undefined : parseIssueEdits(flags['issue-edits']),
       projectSchedule: flags['project-schedule'] === undefined ? undefined : parseSchedule(flags['project-schedule']),
       projectStatus: flags['project-status'] === undefined ? undefined : String(flags['project-status']),
       repoPath: typeof flags['repo-path'] === 'string' ? path.resolve(flags['repo-path']) : process.cwd(),

@@ -1,7 +1,7 @@
 // Compares the saved roadmap with what the host read from GitHub, and plans what each side takes from the other.
 // It decides one field of one step at a time. A value that was not read never causes a change.
 
-import { blockerSteps, issueKey as refKey } from '../lib/core/issue-links.mts';
+import { blockerDelta, blockerSteps, issueKey as refKey } from '../lib/core/issue-links.mts';
 import { projectWord as wordKey, projectOptions, fieldDelta } from '../lib/core/project-fields.mts';
 import { compareIssueLabels } from '../lib/core/eip-orchestration.mts';
 import { DEFAULT_PROMOTE_TIERS, EFFORTS, HORIZONS, STANDARD_LABELS, STATUSES, STEP_ID_PATTERN, TIERS, type RoadmapStep } from '../lib/core/types.mts';
@@ -319,11 +319,8 @@ function writesFor({ pair: { step, issue }, values }: Decided, view: BoardView, 
     if (issue.state !== next) writes.push({ set_state: { issue: target, expected: issue.state, next } });
   }
   if (values.dependsOn && issue.blockedBy) {
-    const wanted = new Map(values.dependsOn.flatMap((id) => links.issueByStep.get(id) ?? []).map((ref) => [refKey(ref), ref]));
-    const current = new Set(issue.blockedBy.map(refKey));
-    const add = [...wanted].filter(([key]) => !current.has(key)).map(([, ref]) => ref);
-    // A blocker that is not a step belongs to the people who added it.
-    const remove = issue.blockedBy.filter((ref) => links.stepByIssue.has(refKey(ref)) && !wanted.has(refKey(ref)));
+    const wanted = values.dependsOn.flatMap(id => links.issueByStep.get(id) ?? []);
+    const { add, remove } = blockerDelta(issue.blockedBy, wanted, links.stepByIssue);
     if (add.length + remove.length > 0) writes.push({ set_blockers: { issue: target, expected: issue.blockedBy, add, remove } });
   }
   const [criteria] = issue.criteria ?? [];
