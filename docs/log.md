@@ -2,6 +2,7 @@
 
 ## 2026-12-25
 
+- The [native roadmap provider](architecture/native-provider.md#plan-a-github-sync) moves to contract version 1.4.0. It adds `plan_github_sync`, which compares the roadmap with GitHub and returns a plan for a person to review.
 - [Issue label sync](reference/taxonomy.md#how-issue-labels-sync) now replaces outdated standard labels, checks all issue pages and reports conflicts on pinned steps before writing.
 
 ## 2026-12-23
