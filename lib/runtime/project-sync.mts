@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { fieldDelta, projectWord } from '../core/project-fields.mts';
+import { fieldDelta, optionFor, projectWord, showsValue } from '../core/project-fields.mts';
 import { isStepEffort, isStepHorizon, isStepStatus, isStepTier, type RoadmapStep } from '../core/types.mts';
 import { ProjectGraph, validDate, type Field, type FieldName, type Schema, type Values } from './project-graphql.mts';
 
@@ -67,17 +67,14 @@ function target(field: Field, value: string): string {
     throw new Error('The selected iteration ended or is unavailable. Review it again.');
   }
   if (field.kind !== 'SINGLE_SELECT') return value;
-  const option = field.options.get(projectWord(value)) ??
-    (field.name === 'Status' && value === 'shipped' ? field.options.get('done') : undefined);
+  const option = optionFor(field.options, field.name, value);
   if (!option) throw new Error(`No matching option on ${field.name}.`);
   return option.id;
 }
 
 // Done can confirm a known shipment, but cannot establish one.
 function matchesBoardValue(field: Field, roadmap: string | undefined, current: string): boolean {
-  if (roadmap === undefined) return false;
-  const word = projectWord(current);
-  return projectWord(roadmap) === word || (field.name === 'Status' && roadmap === 'shipped' && word === 'done');
+  return roadmap !== undefined && showsValue(field.name, roadmap, current);
 }
 
 function locked(step: RoadmapStep): boolean {
@@ -164,8 +161,7 @@ export class ProjectSync {
         this.fields.push({ stepID: step.id, field: field.name, current, next: current, action: 'decision' });
         continue;
       }
-      if (field.name === 'Status' && requested && !field.options.has(projectWord(requested)) &&
-          !(requested === 'shipped' && field.options.has('done'))) {
+      if (field.name === 'Status' && requested && !optionFor(field.options, field.name, requested)) {
         this.fields.push({ stepID: step.id, field: field.name, current, next: current, action: 'decision' });
         continue;
       }
