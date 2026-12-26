@@ -249,7 +249,7 @@ function randomRequests(count: number): readonly string[] {
     const github = makeFacts(project.roadmap.steps.flatMap((step, index) => (next(5) === 0 ? [] : [makeIssue(step.issueNumber ?? 50 + index, step.id, {
       state: pick(['open', 'open', 'closed']), blockedBy: some([0, 1, 2, 3, 50, 51], 4).map((number) => ({ repo: REPO, number })),
       ...(next(6) === 0 ? { labels: [] } : { labels: labels() }), criteria: some(['## Exit criteria'], 2),
-      item: some([{ id: 'item', values: [{ field: 'Status', value: words(['Ready', 'Blocked', 'Shipped', 'Odd']) }, { field: 'Tier', value: words(['Critical', 'Moonshot']) }, { field: 'Effort', value: words(['S', 'XL']) }] }], 1),
+      item: some([{ id: index % 6 === 0 ? 'item' : `item-${index}`, values: [{ field: 'Status', value: words(['Ready', 'Blocked', 'Shipped', 'Odd']) }, { field: 'Tier', value: words(['Critical', 'Moonshot']) }, { field: 'Effort', value: words(['S', 'XL']) }] }], 1),
     })])).filter(({ number }, index, all) => all.findIndex((issue) => issue.number === number) === index), { issuesComplete: next(2) === 0 });
     const synced = some(project.roadmap.steps, 2).map((step) => ({ stepID: step.id, issue: { repo: REPO, number: step.issueNumber ?? 50 }, status: pick(STATUSES), tier: pick(TIERS), dependsOn: some(ids, 3) }));
     const actor = next(3) === 0 ? {} : { actor: pick(['human', 'agent']) };
@@ -401,7 +401,7 @@ test('hostile GitHub facts get the same answer as in Node within the limits', { 
     'one marker on many issues': sync([makeStep('rm-101')], makeFacts(many(9_000, (index) => ({ ...ref(index + 1), title: '', state: 'open' as const, stepID: 'rm-101', unread: [] })))),
     'many labels': sync(linked(1), makeFacts([{ ...issue, labels: many(60_000, (index) => `tier:${index}`) }])),
     'one label many times': sync(linked(1), makeFacts([{ ...issue, labels: many(50_000, () => 'tier:moonshot') }])),
-    'many options': sync(linked(900), makeFacts(many(900, (index) => ({ ...makeIssue(index + 1, `rm-${101 + index}`), item: [{ id: 'i', values: [] }] })), { board: { id: 'b', title: '', url: 'u', fields: [...(status ? [{ ...status, options: many(6_000, (index) => ({ id: `${index}`, name: `Option ${index}` })) }] : []), ...fields] } })),
+    'many options': sync(linked(900), makeFacts(many(900, (index) => ({ ...makeIssue(index + 1, `rm-${101 + index}`), item: [{ id: `i${index}`, values: [] }] })), { board: { id: 'b', title: '', url: 'u', fields: [...(status ? [{ ...status, options: many(6_000, (index) => ({ id: `${index}`, name: `Option ${index}` })) }] : []), ...fields] } })),
     'all blockers in a loop': sync(linked(2_000), { ...FACTS, github: { ...github, issues: many(2_000, (index) => ({ ...small(index), blockedBy: [ref(((index + 1) % 2_000) + 1)] })) } }),
     'every step blocks every other': sync(linked(120), { ...FACTS, github: { ...github, issues: many(120, (index) => ({ ...small(index), blockedBy: many(120, (other) => ref(other + 1)) })) } }),
     'many dependencies': sync(linked(1, () => ({ dependsOn: many(60_000, (index) => `rm-${index + 200}`) })), makeFacts([issue])),

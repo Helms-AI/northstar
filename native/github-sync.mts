@@ -45,6 +45,27 @@ function valueOf(field: ChoiceField, word: string): SyncValues | undefined {
 const familyWords = (labels: readonly string[], field: ChoiceField): readonly string[] =>
   labels.filter((label) => STANDARD.has(label) && label.startsWith(`${field}:`)).map((label) => label.slice(field.length + 1));
 
+/** The issue fields that the plan compares. The host leaves out what it could not read. If it sends a value anyway, the value can be partial. */
+const COMPARED = ['labels', 'item', 'blockedBy', 'criteria'] as const satisfies readonly (keyof GitHubIssue)[];
+
+function withoutUnread(facts: GitHubFacts): GitHubFacts {
+  const issues = facts.issues.map((issue) => {
+    const kept = { ...issue };
+    for (const field of COMPARED) if (issue.unread.some((entry) => entry.field === field)) delete kept[field];
+    return kept;
+  });
+  const { board, ...rest } = facts;
+  return { ...rest, issues, ...(board && !facts.unread.some(({ field }) => field === 'board') ? { board } : {}) };
+}
+
+/** An item belongs to one issue. When two issues name the same one, a write could change the wrong issue. */
+function sharedItems(issues: readonly GitHubIssue[]): ReadonlySet<string> {
+  const seen = new Set<string>();
+  const shared = new Set<string>();
+  for (const { id } of issues.flatMap(({ item }) => item ?? [])) (seen.has(id) ? shared : seen).add(id);
+  return shared;
+}
+
 interface BoardView {
   readonly board: Board | undefined;
   /** Set when the project has a board that could not be read. */
@@ -166,9 +187,11 @@ function stepsInLoops(edges: ReadonlyMap<string, readonly string[]>): ReadonlySe
   return left;
 }
 
+const questionKey = ({ field, stepID, issue }: Pick<SyncDecision, 'field' | 'stepID' | 'issue'>): string => `${field} ${refKey(issue)} ${stepID}`;
+
 /** The answers of a person, each checked against the decision that this request leads to. */
-function answerTo(answers: ReadonlyMap<string, SyncAnswer>, stepID: string, field: SyncField, outcome: Outcome): Outcome {
-  const answer = outcome.kind === 'ask' ? answers.get(`${field} ${stepID}`) : undefined;
+function answerTo(answers: ReadonlyMap<string, SyncAnswer>, { step, issue }: Pair, field: SyncField, outcome: Outcome): Outcome {
+  const answer = outcome.kind === 'ask' ? answers.get(questionKey({ field, stepID: step.id, issue })) : undefined;
   if (outcome.kind !== 'ask' || !answer) return outcome;
   const same = answer.options.length === outcome.options.length && answer.options.every((option, index) => JSON.stringify(option) === JSON.stringify(outcome.options[index]));
   const values = same ? outcome.options[answer.choice] : undefined;
@@ -182,7 +205,7 @@ interface Matches {
   readonly missing: readonly Step[];
 }
 
-function matchIssues({ steps }: Roadmap, { repo, issues, issuesComplete }: GitHubFacts, synced: readonly SyncedStep[], skipped: SkippedField[]): Matches {
+function matchIssues({ steps }: Roadmap, { repo, issues, issuesComplete }: GitHubFacts, shared: ReadonlySet<string>, synced: readonly SyncedStep[], skipped: SkippedField[]): Matches {
   const byKey = new Map(issues.map((issue) => [refKey(issue), issue]));
   if (byKey.size !== issues.length) throw new Refusal('INVALID_PARAMS', 'The facts repeat an issue.');
   const own = repo.toLowerCase();
@@ -218,7 +241,8 @@ function matchIssues({ steps }: Roadmap, { repo, issues, issuesComplete }: GitHu
   for (const step of steps) {
     if (step.status === 'superseded') continue;
     const found = find(step);
-    if (typeof found === 'object') pairs.push({ step, issue: found, base: bases.get(`${refKey(found)} ${step.id}`) });
+    if (typeof found === 'object' && found.item?.some(({ id }) => shared.has(id))) skipped.push({ stepID: step.id, field: 'item', reason: 'ambiguous' });
+    else if (typeof found === 'object') pairs.push({ step, issue: found, base: bases.get(`${refKey(found)} ${step.id}`) });
     else if (found) skipped.push({ stepID: step.id, field: 'issue', reason: found });
     else if (needsIssue(step)) {
       if (issuesComplete) missing.push(step);
@@ -327,17 +351,17 @@ function agreedValues({ pair: { step }, values }: Decided, writes: readonly GitH
 }
 
 export function planGitHubSync(roadmap: Roadmap, { facts, synced = [], answers: given = [], actor }: Omit<GitHubSyncInput, 'roadmap'>, toEngineStep: ToEngineStep): GitHubSyncPlan {
-  const { github } = facts;
-  if (!github) throw new Refusal('INVALID_PARAMS', 'params.facts.github is missing.');
+  if (!facts.github) throw new Refusal('INVALID_PARAMS', 'params.facts.github is missing.');
+  const github = withoutUnread(facts.github);
   if (github.repo.toLowerCase() !== roadmap.repoSlug.toLowerCase()) throw new Refusal('INVALID_PARAMS', 'The GitHub facts belong to another repository.');
   if (given.length > 0 && actor !== 'human') throw new Refusal('DENIED', 'Only a person can answer a decision.');
   if (given.some(({ choice, options }) => choice >= options.length)) throw new Refusal('INVALID_PARAMS', 'An answer chooses an option that does not exist.');
-  const answers = new Map(given.map((answer) => [`${answer.field} ${answer.stepID}`, answer]));
+  const answers = new Map(given.map((answer) => [questionKey(answer), answer]));
 
   const skipped: SkippedField[] = [];
   const view = openBoard(github, skipped);
-  const { pairs, links, missing } = matchIssues(roadmap, github, synced, skipped);
-  const merged = new Map(pairs.map((pair) => [pair.step.id, answerTo(answers, pair.step.id, 'dependsOn', mergeDependencies(pair, links))]));
+  const { pairs, links, missing } = matchIssues(roadmap, github, sharedItems(facts.github.issues), synced, skipped);
+  const merged = new Map(pairs.map((pair) => [pair.step.id, answerTo(answers, pair, 'dependsOn', mergeDependencies(pair, links))]));
   const edges = new Map(roadmap.steps.map(({ id, dependsOn }) => {
     const outcome = merged.get(id);
     return [id, [...new Set([...dependsOn, ...((outcome?.kind === 'use' && outcome.values.dependsOn) || [])])]];
@@ -359,18 +383,21 @@ export function planGitHubSync(roadmap: Roadmap, { facts, synced = [], answers: 
     const { step, issue } = pair;
     let values: SyncValues = {};
     let update: SyncValues = {};
+    let waiting = false;
     const settle = (field: SyncField, outcome: Outcome | undefined): void => {
       if (!outcome) return;
       if (outcome.kind === 'skip') skipped.push({ stepID: step.id, field, reason: outcome.reason });
-      else if (outcome.kind === 'ask') decisions.push({ stepID: step.id, issue: refOf(issue), field, reason: outcome.reason, options: outcome.options });
-      else {
+      else if (outcome.kind === 'ask') {
+        waiting = true;
+        decisions.push({ stepID: step.id, issue: refOf(issue), field, reason: outcome.reason, options: outcome.options });
+      } else {
         values = { ...values, ...outcome.values };
         if (JSON.stringify(outcome.values[field]) !== JSON.stringify(step[field])) update = { ...update, ...outcome.values };
       }
     };
     for (const field of CHOICE_FIELDS) {
       const outcome = choose(pair, field, view);
-      const settled = outcome && answerTo(answers, step.id, field, outcome);
+      const settled = outcome && answerTo(answers, pair, field, outcome);
       const boardField = view.fields.get(CHOICES[field].board);
       const word = settled?.kind === 'use' ? wordOf(settled.values, field) : undefined;
       settle(field, boardField && word !== undefined && !boardField.options.has(wordKey(word)) ? { kind: 'skip', reason: 'no-option' } : settled);
@@ -382,9 +409,13 @@ export function planGitHubSync(roadmap: Roadmap, { facts, synced = [], answers: 
 
     const decided: Decided = { pair, values };
     const writes = writesFor(decided, view, links, toEngineStep);
-    changes.push(...writes.map((write) => named(step.id, write)));
-    const link = step.issueNumber === undefined ? { issueNumber: issue.number } : {};
-    if (Object.keys(update).length + Object.keys(link).length > 0) updates.push({ id: step.id, ...link, ...update });
+    if (!waiting) {
+      changes.push(...writes.map((write) => named(step.id, write)));
+      const link = step.issueNumber === undefined ? { issueNumber: issue.number } : {};
+      // Every value in an update comes from GitHub, where a person set it. The pin keeps agents from changing it.
+      const pin = Object.keys(update).length > 0 && !step.humanPin ? { humanPin: true } : {};
+      if (Object.keys(update).length + Object.keys(link).length > 0) updates.push({ id: step.id, ...link, ...update, ...pin });
+    }
     const same = agreedValues(decided, writes, links);
     if (Object.keys(same).length > 0) agreed.push({ stepID: step.id, issue: refOf(issue), ...same });
   }

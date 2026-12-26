@@ -144,7 +144,7 @@ export interface GitHubIssue extends IssueRef {
   readonly criteria?: readonly string[] | undefined;
   /** None or one: the issue's place on the chosen board. */
   readonly item?: readonly BoardItem[] | undefined;
-  /** Why fields are missing. */
+  /** Why fields are missing. A field that is named here counts as unread, even if it has a value. */
   readonly unread: readonly Unread[];
 }
 
@@ -222,8 +222,8 @@ export interface SyncDecision {
   readonly options: readonly SyncValues[];
 }
 
-/** A person's choice. It counts only while the decision still has the same options. */
-export interface SyncAnswer extends Pick<SyncDecision, 'stepID' | 'field' | 'options'> {
+/** A person's choice. It counts only while the decision still has the same issue and options. */
+export interface SyncAnswer extends Pick<SyncDecision, 'stepID' | 'issue' | 'field' | 'options'> {
   /** The position in options. */
   readonly choice: number;
 }
@@ -270,7 +270,7 @@ export type GitHubChange = GitHubWrite & {
 };
 
 export type SkipReason = UnreadReason
-  /** Two steps or two issues claim each other. */
+  /** Two steps claim one issue, or two issues claim one step or one board item. */
   | 'ambiguous'
   /** The linked issue names another step. */
   | 'wrong-issue'
@@ -299,12 +299,13 @@ export interface SkippedField {
  * Nothing here has happened yet. The host applies it only while baseRevision is still its saved revision.
  * A step's changes come first. The host saves the update of a step only after all its changes are done.
  * Otherwise, an old value that is left on GitHub looks like a new edit in the next plan.
+ * A step with an open decision has no changes and no update.
  */
 export interface GitHubSyncPlan {
   readonly baseRevision: number;
   readonly observedAt: string;
   readonly changes: readonly GitHubChange[];
-  /** What Workshop takes from GitHub. A step can also get its issue number here. */
+  /** What Workshop takes from GitHub. Taking a value also pins the step. A step can also get its issue number here, which does not pin it. */
   readonly updates: readonly StepChange[];
   readonly decisions: readonly SyncDecision[];
   /** What both sides already have. The host saves it as synced. It replaces older values of the same fields. */
@@ -739,7 +740,7 @@ export const OPERATION_INPUTS: { readonly [K in OperationName]: Rule<RoadmapOper
   render_panel: object<RenderInput>({ ...project, view }, { roadmap, facts }),
   plan_github_sync: object<GitHubSyncInput>({ ...project, facts }, {
     roadmap, actor, synced: list(object<SyncedStep>({ stepID: name, issue: object<IssueRef>(issueRef, {}) }, syncValues)),
-    answers: list(object<SyncAnswer>({ stepID: name, field: oneOf(SYNC_FIELDS), options: list(object<SyncValues>({}, syncValues)), choice: count }, {})),
+    answers: list(object<SyncAnswer>({ stepID: name, issue: object<IssueRef>(issueRef, {}), field: oneOf(SYNC_FIELDS), options: list(object<SyncValues>({}, syncValues)), choice: count }, {})),
   }),
 };
 

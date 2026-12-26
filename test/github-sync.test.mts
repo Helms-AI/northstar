@@ -110,7 +110,7 @@ test('the side that changed since the last sync wins, and GitHub wins when both 
 
   const moved = onBoard(issue, { Status: 'In progress', Horizon: 'Later', Effort: 'XL' });
   const remote = plan(world([linked('rm-101', 11)], [moved]), { synced: base });
-  assert.deepEqual(remote.updates, [{ id: 'rm-101', status: 'in-progress', horizon: 'later', effort: 5 }]);
+  assert.deepEqual(remote.updates, [{ id: 'rm-101', status: 'in-progress', horizon: 'later', effort: 5, humanPin: true }]);
   // The label still has the old horizon, so it follows the board.
   assert.deepEqual(remote.changes, [{
     id: 'rm-101:set_labels', stepID: 'rm-101',
@@ -118,16 +118,16 @@ test('the side that changed since the last sync wins, and GitHub wins when both 
   }]);
 
   const both = plan(world([linked('rm-101', 11, { horizon: 'next' })], [onBoard(issue, { Horizon: 'Later' })]), { synced: base });
-  assert.deepEqual(both.updates, [{ id: 'rm-101', horizon: 'later' }]);
+  assert.deepEqual(both.updates, [{ id: 'rm-101', horizon: 'later', humanPin: true }]);
   const first = plan(world([linked('rm-101', 11, { horizon: 'next' })], [issue]));
-  assert.deepEqual(first.updates, [{ id: 'rm-101', horizon: 'now' }]);
+  assert.deepEqual(first.updates, [{ id: 'rm-101', horizon: 'now', humanPin: true }]);
 });
 
 test('a label that a person changes steers like the board does', () => {
   const issue = makeIssue(11, 'rm-101', { labels: ['roadmap:step', 'tier:moonshot', 'horizon:now', 'status:blocked'] });
   const base = [synced('rm-101', 11, { tier: 'critical', status: 'ready' })];
   const result = plan(world([linked('rm-101', 11)], [issue]), { synced: base });
-  assert.deepEqual(result.updates, [{ id: 'rm-101', status: 'blocked', tier: 'moonshot' }]);
+  assert.deepEqual(result.updates, [{ id: 'rm-101', status: 'blocked', tier: 'moonshot', humanPin: true }]);
   assert.deepEqual(kinds(result), ['rm-101:set_field:Status', 'rm-101:set_field:Tier']);
 });
 
@@ -150,7 +150,7 @@ test('a GitHub edit on a locked step changes neither side until a person answers
   assert.deepEqual(asked.decisions, [{ stepID: 'rm-101', issue: ref(11), field: 'horizon', reason: 'locked', options }]);
   assert.ok(!asked.agreed.some(({ horizon }) => horizon));
 
-  const answer = { stepID: 'rm-101', field: 'horizon', options, choice: 1 } as const;
+  const answer = { stepID: 'rm-101', issue: ref(11), field: 'horizon', options, choice: 1 } as const;
   const taken = plan(pinned, { actor: 'human', answers: [answer] });
   assert.deepEqual([taken.updates, kinds(taken), taken.decisions], [[{ id: 'rm-101', horizon: 'later' }], ['rm-101:set_labels'], []]);
   const kept = plan(pinned, { actor: 'human', answers: [{ ...answer, choice: 0 }] });
@@ -168,6 +168,79 @@ test('a GitHub edit on a locked step changes neither side until a person answers
     const result = plan(world([linked('rm-101', 11, { status })], [makeIssue(11, 'rm-101')]));
     assert.deepEqual(result.decisions.map(({ field, reason }) => [field, reason]), [['status', 'locked']], status);
   }
+});
+
+test('a GitHub edit that Workshop accepts pins the step, and nothing else does', () => {
+  const later = onBoard(makeIssue(11, 'rm-101'), { Horizon: 'Later' });
+  const answered = (step: Partial<Step>, issue: GitHubIssue, choice: number): GitHubSyncPlan => {
+    const now = world([linked('rm-101', 11, step)], [issue]);
+    const answers = plan(now).decisions.map(({ reason: _reason, ...decision }) => ({ ...decision, choice }));
+    assert.equal(answers.length, 1);
+    return plan(now, { actor: 'human', answers });
+  };
+  const conflict = { ...later, labels: ['roadmap:step', 'tier:critical', 'horizon:next'] };
+  assert.deepEqual(answered({}, conflict, 2).updates, [{ id: 'rm-101', horizon: 'later', humanPin: true }]);
+  assert.deepEqual(answered({}, conflict, 0).updates, []);
+  const parked = { ...onBoard(makeIssue(11, 'rm-101'), { Status: 'Parked', Horizon: 'Later' }), labels: ['roadmap:step', 'tier:critical', 'horizon:now', 'status:parked'] };
+  assert.deepEqual(answered({ status: 'parked' }, parked, 1).updates, [{ id: 'rm-101', horizon: 'later', humanPin: true }]);
+
+  // A link, or a change that goes to GitHub, is not a GitHub edit.
+  assert.deepEqual(plan(world([makeStep('rm-101')], [makeIssue(11, 'rm-101')])).updates, [{ id: 'rm-101', issueNumber: 11 }]);
+  assert.deepEqual(plan(world([linked('rm-101', 11, { horizon: 'next' })], [makeIssue(11, 'rm-101')]), { synced: [synced('rm-101', 11, { horizon: 'now' })] }).updates, []);
+});
+
+test('an answer counts only for the issue that the question was about', () => {
+  const later = (issue: GitHubIssue): GitHubIssue => onBoard(issue, { Horizon: 'Later' });
+  const [decision] = plan(world([linked('rm-101', 11, { humanPin: true })], [later(makeIssue(11, 'rm-101'))])).decisions;
+  assert.ok(decision);
+  const { reason: _reason, ...question } = decision;
+  const answers = [{ ...question, choice: 1 }];
+  const relinked = world([linked('rm-101', 12, { humanPin: true })], [later(makeIssue(12, 'rm-101'))]);
+  const result = plan(relinked, { actor: 'human', answers });
+  assert.deepEqual([result.changes, result.updates], [[], []]);
+  assert.deepEqual(result.decisions, [{ ...decision, issue: ref(12) }]);
+
+  const elsewhere = plan(relinked, { actor: 'human', answers: [{ ...question, issue: ref(12, 'invented/cafe'), choice: 1 }] });
+  assert.deepEqual([elsewhere.changes, elsewhere.updates, elsewhere.decisions.length], [[], [], 1]);
+  const { issue: _issue, ...unbound } = question;
+  assert.equal(send('plan_github_sync', { repoPath: PROJECT, ...relinked, actor: 'human', answers: [{ ...unbound, choice: 1 }] }).error?.code, 'INVALID_PARAMS');
+});
+
+test('a step with an open question changes nowhere until all its questions have answers', () => {
+  const issue = onBoard(makeIssue(11, 'rm-101', { criteria: ['old'] }), { Horizon: 'Later', Effort: 'XL', 'Step ID': '' });
+  const free = onBoard(makeIssue(12, 'rm-102'), { Horizon: 'Next' });
+  const now = world([linked('rm-101', 11, { humanPin: true }), linked('rm-102', 12)], [issue, free]);
+  const asked = plan(now);
+  assert.deepEqual(asked.decisions.map(({ field }) => field), ['horizon', 'effort']);
+  assert.deepEqual([asked.updates, kinds(asked)], [[{ id: 'rm-102', horizon: 'next', humanPin: true }], ['rm-102:set_labels']]);
+
+  const answers = asked.decisions.map(({ reason: _reason, ...decision }) => ({ ...decision, choice: 1 }));
+  const half = plan(now, { actor: 'human', answers: answers.slice(0, 1) });
+  assert.deepEqual([half.updates, half.changes, half.decisions.map(({ field }) => field)], [asked.updates, asked.changes, ['effort']]);
+  const done = plan(now, { actor: 'human', answers });
+  assert.deepEqual([done.decisions, done.updates], [[], [{ id: 'rm-101', horizon: 'later', effort: 5 }, ...asked.updates]]);
+  assert.deepEqual(kinds(done), ['rm-101:set_labels', 'rm-101:set_field:Step ID', 'rm-101:set_criteria', 'rm-102:set_labels']);
+
+  // A new link waits too.
+  const { decisions, updates } = plan(world([makeStep('rm-101', { humanPin: true })], [issue]));
+  assert.deepEqual([decisions.length, updates], [2, []]);
+});
+
+test('two issues cannot claim one board item', () => {
+  const first = makeIssue(11, 'rm-101');
+  const steps = [linked('rm-101', 11, { tier: 'moonshot' }), linked('rm-102', 12, { tier: 'moonshot' })];
+  const reported = (issues: readonly GitHubIssue[], some = steps): unknown => {
+    const result = plan(world(some, issues));
+    quiet(result);
+    assert.deepEqual(result.agreed, []);
+    return result.skipped;
+  };
+  const skip = (stepID: string): object => ({ stepID, field: 'item', reason: 'ambiguous' });
+  assert.deepEqual(reported([first, makeIssue(12, 'rm-102', { item: first.item })]), [skip('rm-101'), skip('rm-102')]);
+  // The other issue can be in another repository, belong to no step, or have an item that was only partly read.
+  const stranger = { ...makeIssue(12, 'rm-999'), repo: 'invented/cafe', item: first.item };
+  assert.deepEqual(reported([first, stranger], steps.slice(0, 1)), [skip('rm-101')]);
+  assert.deepEqual(reported([first, { ...stranger, unread: [{ field: 'item', reason: 'incomplete' }] }], steps.slice(0, 1)), [skip('rm-101')]);
 });
 
 test('a person who edits a locked step in Workshop can still send it to GitHub', () => {
@@ -217,11 +290,36 @@ test('missing data never causes a change', () => {
   assert.ok(boardless.skipped.some(({ stepID, reason }) => stepID === 'rm-102' && reason === 'incomplete'));
 });
 
+test('a value that is both given and unread counts as unread', () => {
+  const step = linked('rm-101', 11, { dependsOn: ['rm-102', 'rm-103'] });
+  const steps = [step, linked('rm-102', 12), linked('rm-103', 13)];
+  const others = [makeIssue(12, 'rm-102'), makeIssue(13, 'rm-103')];
+  const base = { synced: [synced('rm-101', 11, { dependsOn: ['rm-102', 'rm-103'] })] };
+  const agreed = (result: GitHubSyncPlan): SyncedStep | undefined => result.agreed.find(({ stepID }) => stepID === 'rm-101');
+  for (const blockedBy of [[], [ref(12)]]) {
+    const result = plan(world(steps, [makeIssue(11, 'rm-101', { blockedBy, unread: [{ field: 'blockedBy', reason: 'incomplete' }] }), ...others]), base);
+    quiet(result);
+    assert.deepEqual(result.skipped, [{ stepID: 'rm-101', field: 'dependsOn', reason: 'incomplete' }]);
+    assert.equal(agreed(result)?.dependsOn, undefined);
+  }
+
+  const fields = ['labels', 'item', 'blockedBy', 'criteria'];
+  const wrong = onBoard(makeIssue(11, 'rm-101', { labels: ['roadmap:step', 'tier:moonshot'], criteria: ['old'] }), { Horizon: 'Later' });
+  const all = plan(world(steps, [{ ...wrong, unread: fields.map((field) => ({ field, reason: 'failed' })) }, ...others]), base);
+  quiet(all);
+  assert.equal(agreed(all), undefined);
+  assert.deepEqual(all.skipped.map(({ field, reason }) => [field, reason]), ['status', 'tier', 'horizon', 'effort', 'dependsOn', 'exitCriteria'].map((field) => [field, 'failed']));
+
+  const noBoard = plan(world([linked('rm-101', 11)], [onBoard(makeIssue(11, 'rm-101'), { Horizon: 'Later' })], { unread: [{ field: 'board', reason: 'failed' }] }));
+  quiet(noBoard);
+  assert.deepEqual(noBoard.skipped.map(({ reason }) => reason), Array(4).fill('failed'));
+});
+
 test('a project without a board still syncs its labels', () => {
   const facts = makeFacts([{ ...makeIssue(11, 'rm-101'), labels: ['roadmap:step', 'tier:critical', 'horizon:later'] }]);
   const { board: _board, ...github } = facts.github!;
   const result = plan({ roadmap: makeRoadmap({ steps: [linked('rm-101', 11)], ideas: [] }), facts: { ...facts, github } });
-  assert.deepEqual([result.updates, result.changes, result.skipped], [[{ id: 'rm-101', horizon: 'later' }], [], []]);
+  assert.deepEqual([result.updates, result.changes, result.skipped], [[{ id: 'rm-101', horizon: 'later', humanPin: true }], [], []]);
 });
 
 test('an issue matches by its repository and number, never by its step ID alone', () => {
@@ -234,7 +332,7 @@ test('an issue matches by its repository and number, never by its step ID alone'
   // An old value of another issue says nothing about this one.
   const other: SyncedStep = { stepID: 'rm-101', issue: ref(11, 'invented/cafe'), horizon: 'next' };
   const result = plan(world([linked('rm-101', 11, { horizon: 'next' })], [makeIssue(11, 'rm-101')]), { synced: [other] });
-  assert.deepEqual(result.updates, [{ id: 'rm-101', horizon: 'now' }]);
+  assert.deepEqual(result.updates, [{ id: 'rm-101', horizon: 'now', humanPin: true }]);
 });
 
 test('wrong and shared issues are left alone', () => {
@@ -277,10 +375,10 @@ test('dependencies follow the blockers of the linked issues', () => {
 
   // Without a last value, nothing is removed on either side.
   const first = plan(world(steps(['rm-101', 'rm-103']), issues(ref(12))));
-  assert.deepEqual(first.updates, [{ id: 'rm-104', dependsOn: ['rm-101', 'rm-103', 'rm-102'] }]);
+  assert.deepEqual(first.updates, [{ id: 'rm-104', dependsOn: ['rm-101', 'rm-103', 'rm-102'], humanPin: true }]);
   assert.deepEqual(first.changes, [{ id: 'rm-104:set_blockers', stepID: 'rm-104', set_blockers: { issue: ref(14), expected: [ref(12)], add: [ref(11)], remove: [] } }]);
 
-  assert.deepEqual(plan(world(steps(['rm-101', 'rm-103']), issues()), base).updates, [{ id: 'rm-104', dependsOn: ['rm-103'] }]);
+  assert.deepEqual(plan(world(steps(['rm-101', 'rm-103']), issues()), base).updates, [{ id: 'rm-104', dependsOn: ['rm-103'], humanPin: true }]);
   const outside = ref(5, 'invented/cafe');
   const removed = plan(world(steps([]), issues(ref(11), outside)), base);
   assert.deepEqual(removed.changes, [{ id: 'rm-104:set_blockers', stepID: 'rm-104', set_blockers: { issue: ref(14), expected: [ref(11), outside], add: [], remove: [ref(11)] } }]);
@@ -346,15 +444,15 @@ test('a retry after a partial failure plans only what is still missing', () => {
 test('a first sync that stops halfway keeps the edit on GitHub, as long as GitHub gets its changes first', () => {
   const start = world([linked('rm-101', 11)], [makeIssue(11, 'rm-101', { labels: ['roadmap:step', 'tier:moonshot', 'horizon:now'] })]);
   const first = plan(start);
-  assert.deepEqual([first.updates, kinds(first)], [[{ id: 'rm-101', tier: 'moonshot' }], ['rm-101:set_field:Tier']]);
+  assert.deepEqual([first.updates, kinds(first)], [[{ id: 'rm-101', tier: 'moonshot', humanPin: true }], ['rm-101:set_field:Tier']]);
 
   // The host holds back the update of a step until all its writes are done.
   const written = plan(apply(start, { ...first, updates: [] }));
   assert.deepEqual([written.updates, written.changes], [first.updates, []]);
 
-  // In the other order, the old value on the board looks like a new edit.
+  // In the other order, the old value on the board looks like a new edit. The pin turns it into a question that nobody needed.
   const wrongOrder = plan(apply(start, { ...first, changes: [] }));
-  assert.deepEqual(wrongOrder.updates, [{ id: 'rm-101', tier: 'critical' }]);
+  assert.deepEqual([wrongOrder.updates, wrongOrder.decisions.map(({ field, reason }) => [field, reason])], [[], [['tier', 'locked']]]);
 });
 
 test('the first sync of a pinned step fills in an empty issue without a question', () => {

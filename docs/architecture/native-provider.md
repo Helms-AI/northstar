@@ -262,13 +262,13 @@ The result has these fields:
 | `roadmap` | The saved roadmap |
 | `facts.github` | What the host just read: issues, the chosen board and releases |
 | `synced` | What both sides had after earlier syncs. The host saves it from `agreed`. |
-| `answers`, `actor` | A person's answers to earlier decisions. They need `actor` set to `human`. |
+| `answers`, `actor` | A person's answers to earlier decisions, each with the decision's issue and options. They need `actor` set to `human`. |
 
 | Result field | Value |
 | :--- | :--- |
 | `changes` | Writes to GitHub, each with the expected old value and a lasting ID |
 | `updates` | What the roadmap takes from GitHub, in the format of changed steps |
-| `decisions` | Questions for a person. Neither side changes until there is an answer. |
+| `decisions` | Questions for a person. Neither side of a step changes until all its questions have answers. |
 | `agreed` | What both sides already have, to save as `synced` |
 | `skipped` | What was left alone, and why |
 | `baseRevision`, `observedAt` | The roadmap's revision, and when the host read GitHub |
@@ -283,11 +283,15 @@ Status, tier, horizon, effort and dependencies are compared with `synced`.
 - **GitHub shows two different new values:** a person decides. An example is a label that differs from the board.
 - **Exit criteria:** the roadmap wins. Only the text between the `northstar:criteria` markers changes. An issue without those markers keeps its text.
 
+When the roadmap takes a value from GitHub, the update also sets `humanPin`. Agents can then no longer change the step, and each later GitHub edit to it becomes a question. Linking an issue does not pin the step.
+
 GitHub never ships a step. A closed issue or a Shipped status is reported as `needs-evidence`, and `verify_ship` still decides. After a step ships, the plan closes its issue.
 
 ### What a plan never does
 
-- It treats nothing as empty because it could not be read. Such a field is reported in `skipped`.
+- It treats nothing as empty because it could not be read. Such a field is reported in `skipped`. A field named in `unread` counts as unread, even if the request also holds a value for it.
+- It leaves a step alone when its issue shares a board item with another issue. The step is reported as `ambiguous`.
+- It uses an answer only for the same issue and the same options. Otherwise, it asks again.
 - It matches a linked issue by repository and number. A step without a link finds an issue in the project's repository by its marker, and only if the issue has the `roadmap:step` label.
 - It creates an issue only when `issuesComplete` is true.
 - It removes only standard labels of the families `tier`, `horizon` and `status`. Other labels and blockers stay.
@@ -297,9 +301,10 @@ GitHub never ships a step. A closed issue or a Shipped status is reported as `ne
 1. **Leave out a field that it could not read,** and give the reason in `unread`. An empty list means that GitHub has no value.
 2. **Send only issues that matter:** those that a step links to and those with a step marker. A request holds about 600 steps with short texts and their issues.
 3. **Read each target again before a write.** If it already has the new value, the write is done. If the expected value is different, stop and plan again.
-4. **Write to GitHub first.** Approve a step's `changes` and `updates` together. Apply its update only after all its changes are done. Otherwise, an old value that is left on GitHub looks like a new edit, and the next plan can undo what a person changed.
-5. **Apply the updates as one edit,** and only while `baseRevision` is still the saved revision.
-6. **Read GitHub again after the writes, then plan again.** Save `agreed` from the new plan. A partly failed sync continues the same way, because a new plan holds only what is missing.
+4. **Write to GitHub first.** Approve a step's `changes` and `updates` together. Apply its update only after all its changes are done. Otherwise, an old value that is left on GitHub looks like a new edit, and the next plan asks a person about it.
+5. **Send all answers for a step together.** Keep each answer until the step has no open question. The plan does not remember earlier answers.
+6. **Apply the updates as one edit,** and only while `baseRevision` is still the saved revision.
+7. **Read GitHub again after the writes, then plan again.** Save `agreed` from the new plan. A partly failed sync continues the same way, because a new plan holds only what is missing.
 
 Priority, dates, iterations, assignees, milestones, linked pull requests and releases are facts only. A saved step has no field for them, so the plan never changes them.
 
