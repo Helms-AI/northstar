@@ -193,3 +193,19 @@ test('RoadmapCoreFacade reconciles human pins, runs ProposalAggregator + DLQ, em
   assert.ok(facade.wireTap.records().some((r) => r.type === 'dead-letter:recorded'));
   assert.ok(facade.wireTap.records().some((r) => r.type === 'sync:planned'));
 });
+
+test('milestones distinguish a confirmed removal from an unread field and respect locks', () => {
+  const facade = new RoadmapCoreFacade();
+  const registry = createEmptyRegistry('example/demo');
+  const step = normalizeStep({ id: 'rm-001', title: 'Review' });
+  step.github.milestone = 'Old';
+  registry.steps.push(step);
+  const issue = { number: 5, state: 'OPEN', body: '<!-- roadmap-id: rm-001 -->', labels: [] };
+  const read = (milestone?: { title: string } | null): string | null | undefined =>
+    facade.reconcile(registry, [{ ...issue, milestone }], []).registry.steps[0]?.github.milestone;
+  assert.equal(read(), 'Old');
+  assert.equal(read(null), null);
+  assert.equal(read({ title: 'New' }), 'New');
+  step.human_pin = true;
+  assert.equal(read({ title: 'New' }), 'Old');
+});

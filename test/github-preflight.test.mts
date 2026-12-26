@@ -7,6 +7,7 @@ import test, { type TestContext } from 'node:test';
 import { parseRegistryMarkdown } from '../lib/core/registry-codec.mts';
 import { DEFAULT_ROADMAP_REF, createEmptyRegistry, normalizeStep, type RoadmapRegistry } from '../lib/core/types.mts';
 import { NorthstarRuntimeFacade } from '../lib/runtime/github-adapter.mts';
+import type { IssueEdit } from '../lib/runtime/issue-edits.mts';
 import { handleRpc } from '../lib/runtime/mcp-server.mts';
 import { AGENT_INVOCATION_CONTRACT } from '../lib/runtime/spi-port.mts';
 import { swarmProvider } from './swarm-fixtures.mts';
@@ -23,6 +24,11 @@ type Scenario = 'free' | 'ok' | 'no-scope' | 'read-only' | 'read-scope' | 'publi
 const fakeGh = `#!/bin/sh
 set -eu
 case "$1 $2" in
+  "api --method")
+    case "$*" in *PATCH*repos/acme/demo/issues/42*--input*) cat >> "$FIXTURE/patches"; echo >> "$FIXTURE/patches"
+      if [ -f "$FIXTURE/next" ]; then mv "$FIXTURE/next" "$FIXTURE/facts"; fi
+      echo '{}' ; exit 0 ;;
+    esac ;;
   "api user") echo fixture-user ;;
   "repo view")
     echo '{"nameWithOwner":"acme/demo","url":"https://github.com/acme/demo","defaultBranchRef":{"name":"main"},"description":"Demo","hasIssuesEnabled":true,"hasProjectsEnabled":true,"hasWikiEnabled":false,"hasDiscussionsEnabled":false,"isPrivate":true,"isArchived":false,"viewerPermission":"ADMIN"}' ;;
@@ -34,6 +40,10 @@ case "$1 $2" in
     printf 'HTTP/2 200\\r\\nx-oauth-scopes: %s\\r\\n\\r\\n{}\\n' "$scopes" ;;
   "api graphql")
     case "$*" in
+      *mutation*addSubIssue*|*mutation*removeSubIssue*|*mutation*addBlockedBy*|*mutation*removeBlockedBy*)
+        echo "$*" >> "$FIXTURE/mutations"
+        if [ -f "$FIXTURE/next" ]; then mv "$FIXTURE/next" "$FIXTURE/facts"; fi
+        echo '{}' ; exit 0 ;;
       *NorthstarIssueFacts*) cat "$FIXTURE/facts" || exit 1; exit 0 ;;
       *NorthstarMembership*)
         case "$*" in
@@ -751,3 +761,121 @@ for (const scenario of ['complete', 'inaccessible child', 'foreign blocker', 'pa
     assertNoWrites(f);
   });
 }
+
+test('ordinary sync never restores a cached milestone on a linked issue', t => {
+  const f = fixture(t, 'free');
+  existingIssue([]);
+  f.registry.steps[0]!.github.milestone = 'Old';
+  assert.ok(f.runtime.syncAllSurfaces({ ...project, registry: f.registry }).ok);
+  assert.doesNotMatch(fs.readFileSync('edit', 'utf8'), /--milestone/);
+});
+
+function writeFixture(t: TestContext, dependency = true): Fixture & { baseRevision: string } {
+  const f = fixture(t, 'free');
+  const step = f.registry.steps[0]!;
+  f.registry.steps.push(normalizeStep({ ...step, id: 'rm-002', title: 'Build the index' }));
+  if (dependency) step.depends_on = ['rm-002'];
+  fs.writeFileSync('issues', JSON.stringify(f.registry.steps.map(({ id }, i) => ({
+    number: 42 + i, body: `<!-- roadmap-id: ${id} -->`, state: 'OPEN', labels: [],
+  }))));
+  const initial = f.runtime.syncAllSurfaces({ ...project, projectNumber: 'none', registry: f.registry });
+  assert.ok(initial.ok, JSON.stringify(initial).slice(0, 300));
+  fs.writeFileSync('writes', '');
+  fs.writeFileSync('mutations', '');
+  fs.writeFileSync('patches', '');
+  return { ...f, baseRevision: git(f.remote, 'rev-parse', DEFAULT_ROADMAP_REF) };
+}
+
+interface IssueState {
+  parent?: boolean;
+  blocker?: boolean;
+  denied?: boolean;
+  assignee?: string;
+  type?: string;
+  milestone?: string;
+}
+function issueState(state: IssueState): string {
+  const ref = (number: number) => ({ number, repository: { nameWithOwner: repo } });
+  const list = <T,>(nodes: T[]) => ({ nodes, totalCount: nodes.length, pageInfo: { hasNextPage: false } });
+  return JSON.stringify({ data: { repository: { nameWithOwner: repo,
+    i42: { id: 'I_42', number: 42, body: '<!-- roadmap-id: rm-001 -->',
+      parent: state.parent ? ref(43) : null, blockedBy: list(state.blocker ? [ref(43)] : []),
+      assignees: list(state.assignee ? [{ login: state.assignee }] : []),
+      issueType: state.type ? { name: state.type } : null, milestone: state.milestone ? { title: state.milestone } : null },
+    i43: { id: 'I_43', number: 43, body: '<!-- roadmap-id: rm-002 -->',
+      subIssues: list(state.denied ? [null] : state.parent ? [ref(42)] : []) },
+  } } });
+}
+
+const target = { stepID: 'rm-001', issue: 42 };
+for (const field of ['parent', 'blockedBy'] as const) {
+  for (const next of [true, false]) {
+    test(`approved ${field} ${next ? 'addition' : 'removal'} verifies readback and repeats without writes`, t => {
+      const { runtime, registry, baseRevision, writes } = writeFixture(t, next);
+      const state = (present: boolean): string => issueState(field === 'parent' ? { parent: present } : { blocker: present });
+      fs.writeFileSync('facts', state(!next));
+      const issueEdits: IssueEdit[] = [{ ...target, field, relatedIssue: 43, expected: !next, next }];
+      const options = { ...project, projectNumber: 'none', registry, baseRevision, issueEdits };
+      const preview = runtime.syncAllSurfaces({ ...options, dryRun: true });
+      assert.ok(preview.ok && 'issueEdits' in preview);
+      assert.equal(fs.readFileSync('mutations', 'utf8'), '');
+      fs.writeFileSync('next', state(next));
+      assert.ok(runtime.syncAllSurfaces(options).ok);
+      assert.ok(runtime.syncAllSurfaces(options).ok);
+      const action = (next ? 'add' : 'remove') + (field === 'parent' ? 'SubIssue' : 'BlockedBy');
+      const calls = fs.readFileSync('mutations', 'utf8').trim().split('\n');
+      assert.equal(calls.length, 1);
+      assert.ok(calls[0]?.includes(action));
+      assert.match(calls[0]!, field === 'parent' ? /issueId=I_43.*subIssueId=I_42/ : /issueId=I_42.*blockingIssueId=I_43/);
+      assert.deepEqual(writes(), []);
+    });
+  }
+}
+
+test('incomplete children or stale metadata stop the entire issue edit batch', t => {
+  const { runtime, registry, baseRevision, writes } = writeFixture(t);
+  const issueEdits: IssueEdit[] = [{ ...target, field: 'type', expected: 'Task', next: 'Bug' },
+    { ...target, field: 'parent', relatedIssue: 43, expected: true, next: false }];
+  for (const state of [{ parent: true, denied: true, type: 'Task' }, { parent: true, type: 'Feature' }]) {
+    fs.writeFileSync('facts', issueState(state));
+    assert.equal(runtime.syncAllSurfaces({ ...project, projectNumber: 'none', registry, baseRevision, issueEdits }).ok, false);
+    assert.equal(fs.readFileSync('mutations', 'utf8') + fs.readFileSync('patches', 'utf8'), '');
+    assert.deepEqual(writes(), []);
+  }
+});
+
+test('metadata retry skips verified edits and stops on unconfirmed readback', t => {
+  const { runtime, registry, baseRevision, writes } = writeFixture(t);
+  const issueEdits: IssueEdit[] = [{ ...target, field: 'type', expected: '', next: 'Bug' },
+    { ...target, field: 'assignees', expected: [], next: ['alex'] },
+    { ...target, field: 'milestone', expected: 'Old', next: '' }];
+  const options = { ...project, projectNumber: 'none', registry, baseRevision, issueEdits };
+  fs.writeFileSync('facts', issueState({ milestone: 'Old' }));
+  fs.writeFileSync('next', issueState({ type: 'Bug', milestone: 'Old' }));
+  assert.equal(runtime.syncAllSurfaces(options).ok, false);
+  fs.writeFileSync('next', issueState({ type: 'Bug', assignee: 'alex', milestone: 'Old' }));
+  assert.equal(runtime.syncAllSurfaces(options).ok, false);
+  fs.writeFileSync('next', issueState({ type: 'Bug', assignee: 'alex' }));
+  assert.ok(runtime.syncAllSurfaces(options).ok);
+  assert.ok(runtime.syncAllSurfaces(options).ok);
+  const patches = fs.readFileSync('patches', 'utf8').trim().split('\n').map(line => JSON.parse(line) as unknown);
+  assert.deepEqual(patches, [{ type: 'Bug' }, { assignees: ['alex'] }, { assignees: ['alex'] }, { milestone: null }, { milestone: null }]);
+  assert.deepEqual(writes(), []);
+});
+
+test('MCP previews only canonical blockers and rejects unrelated publication inputs', async t => {
+  const { runtime, registry, baseRevision, writes } = writeFixture(t);
+  fs.writeFileSync('facts', issueState({}));
+  const call = async (next: boolean, extra = false): Promise<string> => JSON.stringify(await handleRpc({
+    jsonrpc: '2.0', id: 3, method: 'tools/call',
+    params: { name: 'northstar_sync', arguments: {
+      registry, base_revision: baseRevision, project_number: 'none', wiki: 'off', allow_partial: true, dry_run: true,
+      issue_edits: [{ ...target, field: 'blockedBy', relatedIssue: 43, expected: !next, next }],
+      ...(extra ? { drift_notes: ['Unrelated edit'] } : {}),
+    } },
+  }, { runtime }));
+  assert.match(await call(true), /planned/);
+  assert.match(await call(false), /Review rm-001 blockedBy/);
+  assert.doesNotMatch(await call(true, true), /planned/);
+  assert.deepEqual(writes(), []);
+});
