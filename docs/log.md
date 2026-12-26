@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- [Issue evidence](reference/mcp-and-cli.md#review-issue-evidence) connects merged pull requests and published releases to roadmap steps. Issue refreshes preserve Wiki and Discussion links.
+
 - [Issue edits](reference/mcp-and-cli.md#reconcile-issue-edits) preview and verify approved hierarchy, dependency and metadata changes independently of full sync.
 
 - [Harvest](reference/mcp-and-cli.md) reports issue hierarchy, blockers, metadata and closing pull requests separately and identifies unread fields.
