@@ -1,10 +1,10 @@
-// The types of @helms-ai/northstar-roadmap@1 version 1.3.0, and the checks for its inputs.
+// The types of @helms-ai/northstar-roadmap@1 version 1.4.0, and the checks for its inputs.
 // Every object is closed: an unknown field is an error.
 
 import { HORIZONS, STATUSES, TIERS, type NorthStarScorecardRow, type StepHorizon, type StepStatus, type StepTier } from '../lib/core/types.mts';
 
 export const ROADMAP_CONTRACT = '@helms-ai/northstar-roadmap@1' as const;
-export const ROADMAP_CONTRACT_VERSION = '1.3.0' as const;
+export const ROADMAP_CONTRACT_VERSION = '1.4.0' as const;
 
 export type Actor = 'human' | 'agent';
 export type SteerAction = 'promote' | 'defer' | 'park';
@@ -92,10 +92,225 @@ export interface Issue {
   readonly state: 'open' | 'closed';
 }
 
+/** An issue number means nothing without its repository. */
+export interface IssueRef {
+  /** owner/name */
+  readonly repo: string;
+  readonly number: number;
+}
+
+export type UnreadReason = 'denied' | 'failed' | 'incomplete';
+
+/** Something that Workshop tried to read and could not. It never means that the value is empty. */
+export interface Unread {
+  readonly field: string;
+  readonly reason: UnreadReason;
+}
+
+export interface PullRequest extends IssueRef {
+  readonly state: 'open' | 'closed' | 'merged';
+  readonly mergeCommit?: string | undefined;
+}
+
+export interface BoardValue {
+  /** The field's name. No two fields of a board share one. */
+  readonly field: string;
+  /** What GitHub shows: the option's or iteration's name, the text, the number or the date. */
+  readonly value: string;
+}
+
+export interface BoardItem {
+  readonly id: string;
+  /** Every field that has a value. */
+  readonly values: readonly BoardValue[];
+}
+
+/** An optional field that is missing was not read. An empty list or text means that GitHub has no value. */
+export interface GitHubIssue extends IssueRef {
+  readonly title: string;
+  readonly state: 'open' | 'closed';
+  /** From the roadmap-id marker in the issue's text. */
+  readonly stepID?: string | undefined;
+  readonly type?: string | undefined;
+  readonly labels?: readonly string[] | undefined;
+  readonly assignees?: readonly string[] | undefined;
+  readonly milestone?: string | undefined;
+  /** None or one. */
+  readonly parent?: readonly IssueRef[] | undefined;
+  readonly subIssues?: readonly IssueRef[] | undefined;
+  readonly blockedBy?: readonly IssueRef[] | undefined;
+  readonly pullRequests?: readonly PullRequest[] | undefined;
+  /** None or one: the text between the northstar:criteria markers in the issue's text. */
+  readonly criteria?: readonly string[] | undefined;
+  /** None or one: the issue's place on the chosen board. */
+  readonly item?: readonly BoardItem[] | undefined;
+  /** Why fields are missing. If labels, item, blockedBy or criteria is named here, it counts as unread, even if it has a value. */
+  readonly unread: readonly Unread[];
+}
+
+export interface BoardOption {
+  readonly id: string;
+  readonly name: string;
+}
+
+export interface BoardIteration {
+  readonly id: string;
+  readonly title: string;
+  readonly startDate: string;
+  readonly days: number;
+}
+
+export interface BoardField {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: 'text' | 'number' | 'date' | 'single-select' | 'iteration' | 'other';
+  readonly options?: readonly BoardOption[] | undefined;
+  readonly iterations?: readonly BoardIteration[] | undefined;
+}
+
+export interface Board {
+  readonly id: string;
+  readonly title: string;
+  readonly url: string;
+  readonly fields: readonly BoardField[];
+}
+
+export interface Release {
+  readonly tag: string;
+  readonly publishedAt: string;
+}
+
+export interface GitHubFacts {
+  /** The project's own repository. Issues can come from others. */
+  readonly repo: string;
+  /** Only the issues that a step links to or that name a step. Others would only take space. */
+  readonly issues: readonly GitHubIssue[];
+  /** True only when Workshop looked for step markers in every issue of the repository. Without it, no issue is created. */
+  readonly issuesComplete: boolean;
+  /** The board that the project chose. If it was not read, unread names "board". */
+  readonly board?: Board | undefined;
+  readonly releases?: readonly Release[] | undefined;
+  readonly unread: readonly Unread[];
+}
+
 export interface RepositoryFacts {
   readonly observedAt: string;
   readonly commits: readonly Commit[];
   readonly issues: readonly Issue[];
+  readonly github?: GitHubFacts | undefined;
+}
+
+/** The step fields that Workshop and GitHub both hold. */
+export const SYNC_FIELDS = ['status', 'tier', 'horizon', 'effort', 'dependsOn'] as const;
+export type SyncField = (typeof SYNC_FIELDS)[number];
+
+export type SyncValues = Partial<Pick<Step, SyncField>>;
+
+/** The values that both sides had after an earlier sync. They show which side changed since then. */
+export interface SyncedStep extends SyncValues {
+  readonly stepID: string;
+  readonly issue: IssueRef;
+}
+
+export interface SyncDecision {
+  readonly stepID: string;
+  readonly issue: IssueRef;
+  readonly field: SyncField;
+  /** The step is locked or has shipped, or GitHub shows two different new values. */
+  readonly reason: 'locked' | 'shipped' | 'conflict';
+  /** Each one holds a value for the field. The first one keeps Workshop's value. */
+  readonly options: readonly SyncValues[];
+}
+
+/** A person's choice. It counts only while the decision still has the same issue and options. */
+export interface SyncAnswer extends Pick<SyncDecision, 'stepID' | 'issue' | 'field' | 'options'> {
+  /** The position in options. */
+  readonly choice: number;
+}
+
+export interface GitHubSyncInput extends EditInput {
+  readonly facts: RepositoryFacts;
+  readonly synced?: readonly SyncedStep[] | undefined;
+  readonly answers?: readonly SyncAnswer[] | undefined;
+}
+
+/**
+ * One write to GitHub. The host reads the target again first. If it already has the new value, the write is done.
+ * Otherwise, the host refuses the write when an expected value is different.
+ */
+export type GitHubWrite =
+  | { readonly create_issue: { readonly repo: string; readonly title: string; readonly body: string; readonly labels: readonly string[] } }
+  | { readonly set_state: { readonly issue: IssueRef; readonly expected: 'open' | 'closed'; readonly next: 'open' | 'closed' } }
+  /** expected holds every label that the issue has now and that starts with tier:, horizon: or status:. */
+  | { readonly set_labels: { readonly issue: IssueRef; readonly expected: readonly string[]; readonly add: readonly string[]; readonly remove: readonly string[] } }
+  | { readonly set_blockers: { readonly issue: IssueRef; readonly expected: readonly IssueRef[]; readonly add: readonly IssueRef[]; readonly remove: readonly IssueRef[] } }
+  /** Replaces only the text between the northstar:criteria markers. */
+  | { readonly set_criteria: { readonly issue: IssueRef; readonly expected: string; readonly next: string } }
+  | { readonly add_item: { readonly boardID: string; readonly issue: IssueRef } }
+  | { readonly set_field: SetField };
+
+export interface SetField {
+  readonly boardID: string;
+  readonly issue: IssueRef;
+  /** Missing when the same plan adds the issue to the board. The board can then set values at once, so expected is missing too. */
+  readonly itemID?: string | undefined;
+  readonly fieldID: string;
+  readonly name: string;
+  /** Empty when the field has no value. */
+  readonly expected?: string | undefined;
+  readonly next: string;
+  /** Only for a field with options. */
+  readonly optionID?: string | undefined;
+}
+
+export type GitHubChange = GitHubWrite & {
+  /** The same change has the same ID in every plan. */
+  readonly id: string;
+  readonly stepID: string;
+};
+
+export type SkipReason = UnreadReason
+  /** Two steps claim one issue, or two issues claim one step or one board item. */
+  | 'ambiguous'
+  /** The linked issue names another step. */
+  | 'wrong-issue'
+  /** The issue names a step, but it lacks the roadmap:step label, which only a collaborator can add. */
+  | 'unverified'
+  /** GitHub says that the work is done. Only verify_ship can ship a step. */
+  | 'needs-evidence'
+  /** Someone opened the issue of a shipped step again. */
+  | 'reopened'
+  /** Someone removed the blocked or parked label, and nothing shows the new status. */
+  | 'label-removed'
+  /** The issue's text has no northstar:criteria markers. */
+  | 'no-section'
+  | 'no-field' | 'no-option' | 'unknown-value'
+  /** The dependency would close a loop. */
+  | 'cycle';
+
+export interface SkippedField {
+  /** Missing when the reason covers the whole board. */
+  readonly stepID?: string | undefined;
+  readonly field: string;
+  readonly reason: SkipReason;
+}
+
+/**
+ * Nothing here has happened yet. The host applies it only while baseRevision is still its saved revision.
+ * A step's changes come first. The host saves the update of a step only after all its changes are done.
+ * Otherwise, an old value that is left on GitHub looks like a new edit in the next plan.
+ * A step with an open decision has no changes and no update.
+ */
+export interface GitHubSyncPlan {
+  readonly baseRevision: number;
+  readonly observedAt: string;
+  readonly changes: readonly GitHubChange[];
+  /** What Workshop takes from GitHub. Taking a value also pins the step. A step can also get its issue number here, which does not pin it. */
+  readonly updates: readonly StepChange[];
+  readonly decisions: readonly SyncDecision[];
+  /** What both sides already have, with the earlier dependencies that this plan could not compare. The host saves it as synced. It replaces older values of the same fields. */
+  readonly agreed: readonly SyncedStep[];
+  readonly skipped: readonly SkippedField[];
 }
 
 export interface ProjectInput {
@@ -279,7 +494,7 @@ export interface PanelView {
   readonly stepID?: string | undefined;
 }
 
-export interface RenderInput extends ProjectInput {
+export interface RenderInput extends FactsInput {
   readonly view: PanelView;
 }
 
@@ -314,7 +529,11 @@ export type PanelRequest =
   | { readonly render_panel: Pick<RenderInput, 'view'> }
   | { readonly upsert_step: Pick<UpsertInput, 'command'> }
   | { readonly steer_idea: Pick<SteerInput, 'ideaID' | 'action'> }
-  | { readonly verify_ship: Pick<VerifyInput, 'command'> };
+  | { readonly verify_ship: Pick<VerifyInput, 'command'> }
+  /** Opens the host's review of a new plan. It writes nothing by itself. */
+  | { readonly sync_github: EmptyObject }
+  /** The host opens it only if it is on https://github.com/ and belongs to the project's repository or board. */
+  | { readonly open_url: { readonly url: string } };
 
 /** What a button does, or one option of a choice. */
 export type PanelAction = PanelRequest & { readonly control: string; readonly option?: string | undefined };
@@ -341,6 +560,7 @@ export interface RoadmapOperations {
   readonly validate_and_sync: { readonly input: SyncInput; readonly result: SyncReceipt };
   readonly portfolio_rollup: { readonly input: PortfolioInput; readonly result: Portfolio };
   readonly render_panel: { readonly input: RenderInput; readonly result: Panel };
+  readonly plan_github_sync: { readonly input: GitHubSyncInput; readonly result: GitHubSyncPlan };
 }
 export type OperationName = keyof RoadmapOperations;
 
@@ -445,6 +665,7 @@ const plan = {
   title: name, summary: text, tier, horizon, status: oneOf(STATUSES), objectiveIDs: list(name), dependsOn: list(name),
   exitCriteria: list(text), humanPin: flag, impact: score, effort: score,
 };
+const syncValues = { status: plan.status, tier, horizon, effort: score, dependsOn: plan.dependsOn };
 const links = { assignedWorktree: text, correlatedThreadID: text };
 
 const roadmap = object<Roadmap>({
@@ -460,10 +681,32 @@ const roadmap = object<Roadmap>({
   providerId: name, usedFallback: flag,
 }, {});
 
+const issueRef = { repo: slug, number: count };
+const refs = list(object<IssueRef>(issueRef, {}));
+const unread = list(object<Unread>({ field: name, reason: oneOf<UnreadReason>(['denied', 'failed', 'incomplete']) }, {}));
+const atMostOne = <T,>(items: Rule<readonly T[]>): Rule<readonly T[]> =>
+  ({ problem: (value, path) => items.problem(value, path) ?? (Array.isArray(value) && value.length > 1 ? `${path} must have at most one item` : null) });
+const github = object<GitHubFacts>({
+  repo: slug, issuesComplete: flag, unread,
+  issues: list(object<GitHubIssue>({ ...issueRef, title: text, state: oneOf(['open', 'closed']), unread }, {
+    stepID: name, type: text, labels: list(name), assignees: list(name), milestone: text, parent: atMostOne(refs), subIssues: refs, blockedBy: refs,
+    criteria: atMostOne(list(text)), pullRequests: list(object<PullRequest>({ ...issueRef, state: oneOf(['open', 'closed', 'merged']) }, { mergeCommit: text })),
+    item: atMostOne(list(object<BoardItem>({ id: name, values: list(object<BoardValue>({ field: name, value: text }, {})) }, {}))),
+  })),
+}, {
+  board: object<Board>({
+    id: name, title: text, url: name,
+    fields: list(object<BoardField>({ id: name, name, kind: oneOf(['text', 'number', 'date', 'single-select', 'iteration', 'other']) }, {
+      options: list(object<BoardOption>({ id: name, name }, {})),
+      iterations: list(object<BoardIteration>({ id: name, title: text, startDate: name, days: count }, {})),
+    })),
+  }, {}),
+  releases: list(object<Release>({ tag: name, publishedAt: text }, {})),
+});
 const facts = object<RepositoryFacts>({
   observedAt: name, commits: list(object<Commit>({ sha: name, subject: text }, {})),
   issues: list(object<Issue>({ number: count, title: text, state: oneOf(['open', 'closed']) }, {})),
-}, {});
+}, { github });
 const project = { repoPath: name };
 const actor = oneOf<Actor>(['human', 'agent']);
 
@@ -494,7 +737,11 @@ export const OPERATION_INPUTS: { readonly [K in OperationName]: Rule<RoadmapOper
   generate_swarm_brief: object<BriefInput>({ ...project, focusTopic: text, horizon }, { roadmap, facts, context: text }),
   validate_and_sync: object<SyncInput>({ ...project, dryRun: flag }, { roadmap, facts }),
   portfolio_rollup: object<PortfolioInput>({ projectPaths: list(name) }, { roadmaps: list(roadmap) }),
-  render_panel: object<RenderInput>({ ...project, view }, { roadmap }),
+  render_panel: object<RenderInput>({ ...project, view }, { roadmap, facts }),
+  plan_github_sync: object<GitHubSyncInput>({ ...project, facts }, {
+    roadmap, actor, synced: list(object<SyncedStep>({ stepID: name, issue: object<IssueRef>(issueRef, {}) }, syncValues)),
+    answers: list(object<SyncAnswer>({ stepID: name, issue: object<IssueRef>(issueRef, {}), field: oneOf(SYNC_FIELDS), options: list(object<SyncValues>({}, syncValues)), choice: count }, {})),
+  }),
 };
 
 export function isOperation(op: string): op is OperationName {

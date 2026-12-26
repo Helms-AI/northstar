@@ -1,4 +1,4 @@
-// The thirteen roadmap operations. Each one takes the saved roadmap, or what a new one starts from, and returns a result, so nothing is stored here.
+// The fourteen roadmap operations. Each one takes the saved roadmap, or what a new one starts from, and returns a result, so nothing is stored here.
 // The engine decides scores, order, cycles, protected steps and completion. The saved roadmap stays the source of every field.
 
 import { analyzeGraph, findCycles } from '../lib/core/dag.mts';
@@ -8,10 +8,11 @@ import {
   DEFAULT_AUTONOMY_MODE, EFFORTS, normalizeStep, SCHEMA_VERSION, type RoadmapRegistry, type RoadmapStep, type StepImpact,
 } from '../lib/core/types.mts';
 import {
-  OPERATION_INPUTS, parseInput, Refusal, type Actor, type BriefInput, type ChangeSet, type DeleteInput, type Deletion, type FactsInput, type HarvestDossier, type Idea, type ImportInput, type InitializeInput, type Issue, type Objective, type OperationName, type Panel,
+  OPERATION_INPUTS, parseInput, Refusal, type Actor, type BriefInput, type ChangeSet, type DeleteInput, type Deletion, type FactsInput, type GitHubSyncInput, type GitHubSyncPlan, type HarvestDossier, type Idea, type ImportInput, type InitializeInput, type Issue, type Objective, type OperationName, type Panel,
   type Portfolio, type PortfolioInput, type ProjectInput, type RenderInput, type RepositoryFacts, type Roadmap, type RoadmapOperations, type SteerInput, type Step,
   type StepChange, type SwarmBrief, type SyncInput, type SyncReceipt, type TrajectoryChange, type TrajectoryInput, type UpsertInput, type VerifyInput,
 } from './roadmap-contract.mts';
+import { planGitHubSync } from './github-sync.mts';
 import { readRoadmapFiles } from './roadmap-import.mts';
 import { drawPanel } from './roadmap-panel.mts';
 
@@ -365,6 +366,12 @@ function renderPanel({ repoPath, roadmap, view }: RenderInput, providerID: strin
   return drawPanel(loadWorkspace({ repoPath, roadmap }, providerID), view);
 }
 
+function planSync({ roadmap: saved, ...input }: GitHubSyncInput): GitHubSyncPlan {
+  if (!saved) throw new Refusal('NOT_FOUND', 'The project has no saved roadmap.');
+  const roadmap = openRoadmap(input.repoPath, saved);
+  return planGitHubSync(roadmap, input, (step) => toEngineStep({ ...step, dependsOn: [] }));
+}
+
 export const OPERATIONS: { readonly [K in OperationName]: (input: RoadmapOperations[K]['input'], providerID: string) => RoadmapOperations[K]['result'] } = {
   import_roadmap: importRoadmap,
   initialize_roadmap: initializeRoadmap,
@@ -379,4 +386,5 @@ export const OPERATIONS: { readonly [K in OperationName]: (input: RoadmapOperati
   validate_and_sync: validateAndSync,
   portfolio_rollup: portfolioRollup,
   render_panel: renderPanel,
+  plan_github_sync: planSync,
 };
