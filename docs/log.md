@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- The [native roadmap provider](architecture/native-provider.md#which-side-wins) treats Done on a board as Shipped, as the command line already does. A shipped step now sets Done and closes its issue.
+
 - [Issue evidence](reference/mcp-and-cli.md#review-issue-evidence) connects merged pull requests and published releases to roadmap steps. Issue refreshes preserve Wiki and Discussion links.
 
 - [Issue edits](reference/mcp-and-cli.md#reconcile-issue-edits) preview and verify approved hierarchy, dependency and metadata changes independently of full sync.

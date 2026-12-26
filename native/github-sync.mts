@@ -3,7 +3,7 @@
 
 import { criteriaText } from '../lib/core/issue-body.mts';
 import { blockerDelta, blockerSteps, issueKey as refKey } from '../lib/core/issue-links.mts';
-import { projectWord as wordKey, projectOptions, fieldDelta } from '../lib/core/project-fields.mts';
+import { projectWord as wordKey, projectOptions, fieldDelta, optionFor, showsValue } from '../lib/core/project-fields.mts';
 import { compareIssueLabels } from '../lib/core/eip-orchestration.mts';
 import { DEFAULT_PROMOTE_TIERS, EFFORTS, HORIZONS, STANDARD_LABELS, STATUSES, STEP_ID_PATTERN, TIERS, type RoadmapStep } from '../lib/core/types.mts';
 import {
@@ -32,7 +32,7 @@ function wordOf(values: SyncValues, field: ChoiceField): string | undefined {
 
 /** Gives a word its type again. An unknown word gives undefined. */
 function valueOf(field: ChoiceField, word: string): SyncValues | undefined {
-  const find = <T extends string>(words: readonly T[]): T | undefined => words.find((item) => wordKey(item) === wordKey(word));
+  const find = <T extends string>(words: readonly T[]): T | undefined => words.find((item) => showsValue(CHOICES[field].board, item, word));
   switch (field) {
     case 'status': { const status = find(STATUSES); return status && { status }; }
     case 'tier': { const tier = find(TIERS); return tier && { tier }; }
@@ -306,7 +306,7 @@ function writesFor({ pair: { step, issue }, values }: Decided, view: BoardView, 
   for (const field of CHOICE_FIELDS) {
     const word = wordOf(values, field);
     const boardField = view.fields.get(CHOICES[field].board);
-    const option = word === undefined ? undefined : boardField?.options.get(wordKey(word));
+    const option = word === undefined || !boardField ? undefined : optionFor(boardField.options, CHOICES[field].board, word);
     if (boardField && option) setField(boardField.field, option.name, option.id);
   }
   const stepField = view.fields.get(STEP_ID_FIELD);
@@ -403,7 +403,7 @@ export function planGitHubSync(roadmap: Roadmap, { facts, synced = [], answers: 
       const settled = outcome && answerTo(answers, pair, field, outcome);
       const boardField = view.fields.get(CHOICES[field].board);
       const word = settled?.kind === 'use' ? wordOf(settled.values, field) : undefined;
-      settle(field, boardField && word !== undefined && !boardField.options.has(wordKey(word)) ? { kind: 'skip', reason: 'no-option' } : settled);
+      settle(field, boardField && word !== undefined && !optionFor(boardField.options, CHOICES[field].board, word) ? { kind: 'skip', reason: 'no-option' } : settled);
     }
     const dependencies = merged.get(step.id);
     settle('dependsOn', dependencies?.kind === 'use' && closesLoop(step, dependencies.values) ? { kind: 'skip', reason: 'cycle' } : dependencies);
