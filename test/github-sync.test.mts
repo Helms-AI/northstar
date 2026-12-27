@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { Board, BoardValue, GitHubChange, GitHubIssue, GitHubSyncInput, GitHubSyncPlan, IssueRef, RepositoryFacts, Roadmap, Step, SyncedStep, SyncValues } from '../native/roadmap-contract.mts';
+import type { Board, BoardValue, GitHubChange, GitHubIssue, GitHubSyncInput, GitHubSyncPlan, IssueRef, PullRequest, RepositoryFacts, Roadmap, Step, SyncedStep, SyncValues } from '../native/roadmap-contract.mts';
 import { compareIssueLabels } from '../lib/core/eip-orchestration.mts';
-import { normalizeStep, type RoadmapStep } from '../lib/core/types.mts';
+import { EFFORTS, normalizeStep, type RoadmapStep } from '../lib/core/types.mts';
+import { planGitHubSync, type PlannerRoadmap, type PlannerStep, type PlannerSyncPlan } from '../native/github-sync.mts';
 import { handleProviderInput } from '../native/roadmap-provider.mts';
 import { BOARD, FACTS, IDENTITY, makeFacts, makeIssue, makeRoadmap, makeStep, PROJECT, REPO, request, VALID_PARAMS } from './roadmap-fixtures.mts';
 
@@ -610,4 +611,145 @@ test('a copied board with ambiguous option names cannot select an arbitrary opti
   const result = plan(world([linked('rm-101', 11)], [issue], { board: { ...BOARD, fields } }));
   assert.deepEqual(result.changes, []);
   assert.ok(result.skipped.some(entry => entry.reason === 'ambiguous'));
+});
+
+const METADATA_BOARD: Board = {
+  ...BOARD,
+  fields: [
+    ...BOARD.fields,
+    { id: 'field-Priority', name: 'Priority', kind: 'single-select', options: ['P0', 'P1', 'P2', 'P3'].map((name) => ({ id: `Priority-${name}`, name })) },
+    { id: 'field-Start date', name: 'Start date', kind: 'date' },
+    { id: 'field-Target date', name: 'Target date', kind: 'date' },
+  ],
+};
+
+function toEngineStep(step: Step): RoadmapStep {
+  return normalizeStep({
+    id: step.id, title: step.title, summary: step.summary, tier: step.tier, status: step.status, horizon: step.horizon,
+    effort: EFFORTS[step.effort - 1] ?? 'M', human_pin: step.humanPin, exit_criteria: [...step.exitCriteria],
+    github: { issue: step.issueNumber ?? null },
+  });
+}
+
+function planInternal(steps: readonly PlannerStep[], issues: readonly GitHubIssue[], more: Parameters<typeof makeFacts>[1] = {}, extra: Extra = {}): PlannerSyncPlan {
+  const roadmap: PlannerRoadmap = { ...makeRoadmap({ steps: [], ideas: [] }), steps };
+  return planGitHubSync(roadmap, { repoPath: PROJECT, facts: makeFacts(issues, { board: METADATA_BOARD, ...more }), ...extra }, toEngineStep);
+}
+
+test('priority, dates, assignees, milestones and links sync from GitHub in the native planner', () => {
+  const pr: PullRequest = { repo: REPO, number: 55, state: 'merged', mergeCommit: 'abc1234' };
+  const issue = onBoard(makeIssue(11, 'rm-101', {
+    assignees: ['alex', 'sam'],
+    milestone: 'v1.0',
+    parent: [ref(1)],
+    subIssues: [ref(21), ref(22)],
+    pullRequests: [pr],
+  }), { Priority: 'P1', 'Start date': '2026-01-10', 'Target date': '2026-02-01' });
+
+  // Older saved step with no optional metadata fields takes all values from GitHub without pinning.
+  const first = planInternal([linked('rm-101', 11)], [issue]);
+  assert.deepEqual([first.changes, first.decisions, first.skipped], [[], [], []]);
+  assert.deepEqual(first.updates, [{
+    id: 'rm-101',
+    priority: 'P1',
+    startDate: '2026-01-10',
+    targetDate: '2026-02-01',
+    assignees: ['alex', 'sam'],
+    milestone: 'v1.0',
+    parent: [ref(1)],
+    subIssues: [ref(21), ref(22)],
+    pullRequests: [pr],
+  }]);
+
+  // Applying the update settles to zero updates on the next sync.
+  const saved: PlannerStep = { ...linked('rm-101', 11), ...first.updates[0] };
+  const settled = planInternal([saved], [issue]);
+  assert.deepEqual([settled.changes, settled.updates, settled.decisions, settled.skipped], [[], [], [], []]);
+
+  // GitHub wins when fields change or are cleared, even on locked or shipped steps.
+  const cleared = onBoard(makeIssue(11, 'rm-101', {
+    assignees: [],
+    milestone: '',
+    parent: [],
+    subIssues: [],
+    pullRequests: [],
+  }), { Priority: '', 'Start date': '', 'Target date': '2026-03-01' });
+  const lockedSaved: PlannerStep = { ...saved, humanPin: true };
+  const updated = planInternal([lockedSaved], [cleared]);
+  assert.deepEqual([updated.changes, updated.decisions, updated.skipped], [[], [], []]);
+  assert.deepEqual(updated.updates, [{
+    id: 'rm-101',
+    priority: '',
+    startDate: '',
+    targetDate: '2026-03-01',
+    assignees: [],
+    milestone: '',
+    parent: [],
+    subIssues: [],
+    pullRequests: [],
+  }]);
+
+  // A step waiting on an open steering decision holds back metadata updates too.
+  const waiting = planInternal([lockedSaved], [onBoard(cleared, { Horizon: 'Later' })]);
+  assert.deepEqual([waiting.changes, waiting.updates, waiting.decisions.map(({ field }) => field)], [[], [], ['horizon']]);
+});
+
+test('older roadmaps stay quiet on empty metadata and 1.4.0 wire replies emit only 1.4.0 fields', () => {
+  const step = linked('rm-101', 11);
+  const loaded = send('load_workspace', { repoPath: PROJECT, roadmap: makeRoadmap({ steps: [step], ideas: [] }) });
+  assert.equal(loaded.ok, true);
+  assert.deepEqual((loaded.result as Roadmap).steps, [step]);
+
+  const empty = onBoard(makeIssue(11, 'rm-101', {
+    assignees: [], milestone: '', parent: [], subIssues: [], pullRequests: [],
+  }), { Priority: '', 'Start date': '', 'Target date': '' });
+  const quietResult = planInternal([step], [empty]);
+  assert.deepEqual([quietResult.changes, quietResult.updates, quietResult.decisions, quietResult.skipped], [[], [], [], []]);
+
+  // Over the pinned 1.4.0 wire, extra engine-internal metadata fields stay out of updates.
+  const rich = onBoard(makeIssue(11, 'rm-101', {
+    assignees: ['alex'], milestone: 'v1.0', parent: [ref(1)], subIssues: [ref(21)],
+    pullRequests: [{ repo: REPO, number: 55, state: 'open' }],
+  }), { Priority: 'P0', 'Start date': '2026-01-10', 'Target date': '2026-02-01' });
+  const wire = plan(world([step], [rich], { board: METADATA_BOARD }));
+  quiet(wire);
+});
+
+test('unread, missing or invalid metadata never clears saved step fields', () => {
+  const pr: PullRequest = { repo: REPO, number: 55, state: 'open' };
+  const saved: PlannerStep = {
+    ...linked('rm-101', 11),
+    priority: 'P1',
+    startDate: '2026-01-10',
+    targetDate: '2026-02-01',
+    assignees: ['alex'],
+    milestone: 'v1.0',
+    parent: [ref(1)],
+    subIssues: [ref(21)],
+    pullRequests: [pr],
+  };
+
+  // Omitted fields never clear saved values.
+  const omitted = planInternal([saved], [makeIssue(11, 'rm-101')], { board: BOARD });
+  assert.deepEqual([omitted.changes, omitted.updates, omitted.decisions], [[], [], []]);
+
+  // Fields marked unread count as unread even when empty values are supplied.
+  const unreadFields = ['assignees', 'milestone', 'parent', 'subIssues', 'pullRequests'] as const;
+  const partialIssue = makeIssue(11, 'rm-101', {
+    assignees: [], milestone: '', parent: [], subIssues: [], pullRequests: [],
+    unread: unreadFields.map((field) => ({ field, reason: 'denied' as const })),
+  });
+  const unreadPlan = planInternal([saved], [partialIssue], { board: BOARD });
+  assert.deepEqual([unreadPlan.changes, unreadPlan.updates, unreadPlan.decisions], [[], [], []]);
+  assert.deepEqual(unreadPlan.skipped, unreadFields.map((field) => ({ stepID: 'rm-101', field, reason: 'denied' })));
+
+  // Invalid priority option or invalid calendar dates are skipped without clearing saved values.
+  const badBoardValues = onBoard(makeIssue(11, 'rm-101'), { Priority: 'Urgent', 'Start date': '2026-02-30', 'Target date': 'next-week' });
+  const badPlan = planInternal([saved], [badBoardValues]);
+  assert.deepEqual([badPlan.changes, badPlan.updates, badPlan.decisions], [[], [], []]);
+  assert.deepEqual(badPlan.skipped, [
+    { stepID: 'rm-101', field: 'priority', reason: 'unknown-value' },
+    { stepID: 'rm-101', field: 'startDate', reason: 'unknown-value' },
+    { stepID: 'rm-101', field: 'targetDate', reason: 'unknown-value' },
+  ]);
 });

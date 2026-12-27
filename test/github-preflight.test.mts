@@ -1001,3 +1001,50 @@ test('native criteria refresh preserves surrounding links and skips an identical
   assert.ok(f.runtime.syncAllSurfaces({ ...options, baseRevision }).ok);
   assert.equal(f.writes().filter(line => line === 'issue edit').length, 1);
 });
+
+test('command-line exit criteria update keeps northstar:criteria markers and surrounding text after manual edits', t => {
+  const f = fixture(t, 'free');
+  const step = f.registry.steps[0]!;
+  step.exit_criteria = ['First updated criterion', 'Second updated criterion'];
+  const labels = ['roadmap:step', 'tier:' + step.tier, 'horizon:' + step.horizon, 'origin:swarm'].map(name => ({ name }));
+  const prefix = [
+    '<!-- roadmap-id: rm-001 -->',
+    '',
+    'Hand-edited summary without the managed header.',
+    'Note quoting <!-- /northstar:managed --> literally.',
+    '',
+    '<!-- northstar:criteria -->',
+    '',
+  ].join('\r\n');
+  const suffix = [
+    '',
+    '<!-- /northstar:criteria -->',
+    '',
+    'Keep this trailing section intact.',
+    '',
+  ].join('\r\n');
+  const snapshot = (body: string): void => fs.writeFileSync('issues', JSON.stringify([{
+    number: 42, state: 'OPEN', title: '[rm-001] ' + step.title, labels, body,
+  }]));
+
+  snapshot(prefix + '## Exit criteria\r\n\r\n- Old criterion' + suffix);
+  const options = { ...project, registry: f.registry, projectNumber: 'none' };
+  assert.ok(f.runtime.syncAllSurfaces(options).ok);
+  const rendered = fs.readFileSync('edit', 'utf8').split('--body\n')[1]!.replace(/\n$/, '').split(/\n--[a-z]/)[0]!;
+  const expected = prefix + '## Exit criteria\r\n\r\n- First updated criterion\r\n- Second updated criterion' + suffix;
+  assert.equal(rendered, expected);
+  assert.doesNotMatch(rendered, /## Metadata/);
+
+  // Re-syncing the CRLF body with matching criteria performs no second edit.
+  snapshot(expected);
+  const baseRevision = git(f.remote, 'rev-parse', DEFAULT_ROADMAP_REF);
+  assert.ok(f.runtime.syncAllSurfaces({ ...options, baseRevision }).ok);
+  assert.equal(f.writes().filter(line => line === 'issue edit').length, 1);
+
+  // Ambiguous duplicate criteria markers are left untouched rather than clobbering the body.
+  const duplicated = prefix + 'Old A' + '\r\n<!-- /northstar:criteria -->\r\n<!-- northstar:criteria -->\r\nOld B' + suffix;
+  snapshot(duplicated);
+  const rev2 = git(f.remote, 'rev-parse', DEFAULT_ROADMAP_REF);
+  assert.ok(f.runtime.syncAllSurfaces({ ...options, baseRevision: rev2 }).ok);
+  assert.equal(f.writes().filter(line => line === 'issue edit').length, 1);
+});
