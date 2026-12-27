@@ -3,11 +3,12 @@
 // to real NorthstarRuntimeFacade operations.
 
 import { checkPayload, repositoryKey, requireIsolation } from '../core/repository-isolation.mts';
-import type { AutonomyMode, RoadmapRegistry, WikiProjectionMode } from '../core/types.mts';
+import { isAutonomyMode, type AutonomyMode, type RoadmapRegistry, type WikiProjectionMode } from '../core/types.mts';
 import {
   isSupportedWebhookGitHubAction,
   type WebhookDispatchAction,
   type WebhookGitHubAction,
+  type WebhookRouteTarget,
   type WebhookRoutingDecision,
 } from '../core/webhook-router.mts';
 
@@ -244,6 +245,156 @@ export type WebhookDispatchEnvelopeInput = WebhookRoutingDecision | RepositoryDi
 
 function isRoutingDecision(input: WebhookDispatchEnvelopeInput): input is WebhookRoutingDecision {
   return 'envelope' in input;
+}
+
+/** A payload validation error whose message is safe to show to the caller. */
+export class WebhookPayloadError extends Error {
+  override readonly name = 'WebhookPayloadError';
+}
+
+const VALID_ROUTE_TARGETS = new Set<WebhookRouteTarget>([
+  'tri-agent-swarm',
+  'codex-reality-auditor',
+  'claude-strategist',
+  'github-fast-path-sync',
+  'agent-bus-room',
+  'antigravity-wakeup',
+  'github-repository-dispatch',
+  'debounce-aggregator',
+  'dead-letter',
+  'noop',
+]);
+
+const VALID_PRIORITIES = new Set<WebhookDispatchAction['priority']>(['immediate', 'normal', 'batched']);
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function nonEmptyString(value: unknown, label: string): string {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new WebhookPayloadError(`Invalid webhook dispatch payload: expected non-empty string for ${label}.`);
+  }
+  return value;
+}
+
+function parseDispatchAction(raw: unknown, index: number): WebhookDispatchAction {
+  if (!isPlainObject(raw)) {
+    throw new WebhookPayloadError(`Invalid webhook dispatch payload: dispatches[${index}] must be an object.`);
+  }
+  const target = raw.target;
+  if (typeof target !== 'string' || !VALID_ROUTE_TARGETS.has(target as WebhookRouteTarget)) {
+    throw new WebhookPayloadError(`Invalid webhook dispatch payload: dispatches[${index}].target is invalid.`);
+  }
+  const priority = raw.priority;
+  if (typeof priority !== 'string' || !VALID_PRIORITIES.has(priority as WebhookDispatchAction['priority'])) {
+    throw new WebhookPayloadError(`Invalid webhook dispatch payload: dispatches[${index}].priority is invalid.`);
+  }
+  const autonomyMode = raw.autonomyMode;
+  if (typeof autonomyMode !== 'string' || !isAutonomyMode(autonomyMode)) {
+    throw new WebhookPayloadError(`Invalid webhook dispatch payload: dispatches[${index}].autonomyMode is invalid.`);
+  }
+  const repo = nonEmptyString(raw.repo, `dispatches[${index}].repo`);
+  const reason = nonEmptyString(raw.reason, `dispatches[${index}].reason`);
+
+  let stepId: string | null | undefined;
+  if (raw.stepId !== undefined && raw.stepId !== null) {
+    if (typeof raw.stepId !== 'string') {
+      throw new WebhookPayloadError(`Invalid webhook dispatch payload: dispatches[${index}].stepId must be a string or null.`);
+    }
+    stepId = raw.stepId;
+  } else {
+    stepId = raw.stepId;
+  }
+
+  let focusPrompt: string | undefined;
+  if (raw.focusPrompt !== undefined) {
+    if (typeof raw.focusPrompt !== 'string') {
+      throw new WebhookPayloadError(`Invalid webhook dispatch payload: dispatches[${index}].focusPrompt must be a string.`);
+    }
+    focusPrompt = raw.focusPrompt;
+  }
+
+  let agentBusRoom: string | undefined;
+  if (raw.agentBusRoom !== undefined) {
+    if (typeof raw.agentBusRoom !== 'string') {
+      throw new WebhookPayloadError(`Invalid webhook dispatch payload: dispatches[${index}].agentBusRoom must be a string.`);
+    }
+    agentBusRoom = raw.agentBusRoom;
+  }
+
+  let githubActions: readonly WebhookGitHubAction[] | undefined;
+  if (raw.githubActions !== undefined) {
+    if (!Array.isArray(raw.githubActions)) {
+      throw new WebhookPayloadError(`Invalid webhook dispatch payload: dispatches[${index}].githubActions must be an array.`);
+    }
+    const parsedActions: WebhookGitHubAction[] = [];
+    for (let j = 0; j < raw.githubActions.length; j += 1) {
+      const entry = raw.githubActions[j];
+      if (!isSupportedWebhookGitHubAction(entry)) {
+        throw new Error(
+          `Invalid webhook dispatch payload: dispatches[${index}].githubActions[${j}] is not a supported action.`,
+        );
+      }
+      parsedActions.push(entry);
+    }
+    githubActions = parsedActions;
+  }
+
+  return {
+    target: target as WebhookRouteTarget,
+    priority: priority as WebhookDispatchAction['priority'],
+    autonomyMode,
+    repo,
+    reason,
+    stepId,
+    focusPrompt,
+    agentBusRoom,
+    githubActions,
+  };
+}
+
+/**
+ * Runtime validator for CLI and repository_dispatch webhook execution inputs.
+ * Accepts either a WebhookRoutingDecision or a `northstar-webhook-event` client_payload.
+ */
+export function parseWebhookDispatchEnvelope(input: unknown): WebhookDispatchEnvelopeInput {
+  if (!isPlainObject(input)) {
+    throw new WebhookPayloadError('Invalid webhook dispatch payload: expected a JSON object.');
+  }
+  if (!Array.isArray(input.dispatches)) {
+    throw new WebhookPayloadError('Invalid webhook dispatch payload: missing dispatches array.');
+  }
+  const dispatches = input.dispatches.map((entry, idx) => parseDispatchAction(entry, idx));
+
+  if ('envelope' in input) {
+    if (!isPlainObject(input.envelope)) {
+      throw new WebhookPayloadError('Invalid webhook dispatch payload: envelope must be an object.');
+    }
+    const correlationId = nonEmptyString(input.envelope.correlationId, 'envelope.correlationId');
+    const ruleMatched = nonEmptyString(input.ruleMatched, 'ruleMatched');
+    return {
+      delivery_id: correlationId,
+      rule_matched: ruleMatched,
+      dispatches,
+    };
+  }
+
+  const deliveryId = nonEmptyString(input.delivery_id, 'delivery_id');
+  const ruleMatched = nonEmptyString(input.rule_matched, 'rule_matched');
+  if (input.repo !== undefined && typeof input.repo !== 'string') {
+    throw new WebhookPayloadError('Invalid webhook dispatch payload: repo must be a string when provided.');
+  }
+  if (input.coalesced_count !== undefined && (typeof input.coalesced_count !== 'number' || !Number.isInteger(input.coalesced_count) || input.coalesced_count < 1)) {
+    throw new WebhookPayloadError('Invalid webhook dispatch payload: coalesced_count must be a positive integer.');
+  }
+  return {
+    repo: input.repo,
+    delivery_id: deliveryId,
+    rule_matched: ruleMatched,
+    coalesced_count: input.coalesced_count,
+    dispatches,
+  };
 }
 
 export interface ExecuteWebhookOptions {

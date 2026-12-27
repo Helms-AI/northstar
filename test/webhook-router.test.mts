@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -16,6 +17,7 @@ import { createEmptyRegistry, normalizeStep, type RoadmapRegistry } from '../lib
 import {
   WEBHOOK_ACTION_HANDLERS,
   executeWebhookDispatches,
+  parseWebhookDispatchEnvelope,
   type WebhookActionRuntimePort,
 } from '../lib/runtime/webhook-actions.mts';
 
@@ -724,4 +726,88 @@ test('executeWebhookDispatches runs real handlers for reconcile-wiki, harvest-ro
   );
   assert.equal(missingStep.ok, false);
   assert.equal(missingStep.executed[0]?.ok, false);
+});
+
+test('parseWebhookDispatchEnvelope and webhook-execute CLI reject malformed payloads with clear errors', () => {
+  for (const [label, bad] of [
+    ['null', null],
+    ['array', []],
+    ['missing dispatches', { delivery_id: 'd1', rule_matched: 'r1' }],
+    ['missing delivery_id', { rule_matched: 'r1', dispatches: [] }],
+    ['missing rule_matched', { delivery_id: 'd1', dispatches: [] }],
+    ['non-object dispatch', { delivery_id: 'd1', rule_matched: 'r1', dispatches: ['oops'] }],
+    [
+      'missing dispatch repo',
+      {
+        delivery_id: 'd1',
+        rule_matched: 'r1',
+        dispatches: [{ target: 'github-fast-path-sync', priority: 'immediate', autonomyMode: 'full-auto', reason: 'x' }],
+      },
+    ],
+    [
+      'bad githubActions type',
+      {
+        delivery_id: 'd1',
+        rule_matched: 'r1',
+        dispatches: [
+          {
+            target: 'github-fast-path-sync',
+            priority: 'immediate',
+            autonomyMode: 'full-auto',
+            repo: 'acme/widget',
+            reason: 'x',
+            githubActions: [123],
+          },
+        ],
+      },
+    ],
+    [
+      'invalid envelope shape',
+      { envelope: { correlationId: 42 }, ruleMatched: 'r1', dispatches: [] },
+    ],
+  ] as const) {
+    assert.throws(
+      () => parseWebhookDispatchEnvelope(bad),
+      /Invalid webhook dispatch payload/i,
+      `expected parseWebhookDispatchEnvelope to reject ${label}`,
+    );
+  }
+
+  // Accepts valid client_payload and valid WebhookRoutingDecision
+  const parsedClient = parseWebhookDispatchEnvelope({
+    delivery_id: 'del-valid-1',
+    rule_matched: 'project-v2-item-updated',
+    dispatches: [
+      {
+        target: 'github-fast-path-sync',
+        priority: 'immediate',
+        autonomyMode: 'full-auto',
+        repo: 'acme/widget',
+        reason: 'Board updated',
+        githubActions: ['sync-project-v2'],
+      },
+    ],
+  });
+  assert.equal(parsedClient.dispatches.length, 1);
+
+  // CLI rejects bad shape and malformed JSON on stdin with non-zero exit and clear stderr message
+  const repoRoot = path.resolve(new URL('..', import.meta.url).pathname);
+  const cliPath = path.join(repoRoot, 'scripts', 'northstar.mts');
+  for (const badInput of ['{"not":"a-dispatch"}', '{not valid json']) {
+    let failed = false;
+    let stderr = '';
+    try {
+      execFileSync(process.execPath, [cliPath, 'webhook-execute', '--stdin', '--dry-run'], {
+        cwd: repoRoot,
+        input: badInput,
+        encoding: 'utf8',
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    } catch (err) {
+      failed = true;
+      stderr = String((err as { stderr?: unknown }).stderr ?? '');
+    }
+    assert.equal(failed, true, `expected webhook-execute CLI to fail for input: ${badInput}`);
+    assert.match(stderr, /Invalid webhook dispatch payload/i);
+  }
 });
