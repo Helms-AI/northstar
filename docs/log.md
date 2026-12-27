@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- Added the [Projects v2 template board reference](reference/project-template.md) covering the 9-field schema, 2-week iterations, 4 views, `copyProjectV2` async readback verification, Status option ID preservation for built-in workflows, and auto-add workflow guidance.
+
 - The [native roadmap provider](architecture/native-provider.md#which-side-wins) treats Done on a board as Shipped, as the command line already does. A shipped step now sets Done and closes its issue.
 
 - [Issue evidence](reference/mcp-and-cli.md#review-issue-evidence) connects merged pull requests and published releases to roadmap steps. Issue refreshes preserve Wiki and Discussion links.
