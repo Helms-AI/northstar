@@ -177,5 +177,6 @@
   "node --test test/roadmap-provider.test.mts test/native-provider.test.mts": "Test the native roadmap provider against the engine rules. Tell me if any test was skipped.",
   "node scripts/northstar.mts status --project <number>\nnode scripts/northstar.mts harvest --project <number>": {
     "harnessPrompt": "Check Northstar's status and harvest the copied board, then confirm the selected project, its enabled workflows and that there is no project error before a live sync."
-  }
+  },
+  "webhook-execute (--file <p> | --stdin) [--project <num|auto|none>] [--dry-run]": "Run the Northstar actions that a routed webhook asks for, from a saved payload file or standard input. Do a dry run first and tell me what each action would change."
 }

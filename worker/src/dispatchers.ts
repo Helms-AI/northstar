@@ -3,6 +3,7 @@ import { checkPayload } from '../../lib/core/repository-isolation.mts';
 // Cloudflare Webhook Router Worker. Zero Node.js imports.
 
 import {
+  REPOSITORY_DISPATCH_EVENT_TYPE,
   signMessagingWebhookSignature,
   type WebhookDispatchAction,
   type WebhookRoutingDecision,
@@ -66,7 +67,7 @@ export class GitHubRepositoryDispatchAdapter implements OutboundDispatcherStrate
         'x-github-api-version': '2022-11-28',
       },
       body: JSON.stringify({
-        event_type: 'northstar-webhook-event',
+        event_type: REPOSITORY_DISPATCH_EVENT_TYPE,
         client_payload: {
           delivery_id: payload.deliveryId,
           rule_matched: payload.ruleMatched,
