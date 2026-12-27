@@ -594,13 +594,12 @@ test('facts about another repository, repeated issues and missing GitHub facts a
   assert.equal(send('plan_github_sync', { repoPath: PROJECT, facts: makeFacts([]) }).error?.code, 'NOT_FOUND');
 });
 
-test('GitHub facts change no result of the earlier operations', () => {
+test('GitHub facts change no result of the non-panel earlier operations', () => {
   const facts = makeFacts([makeIssue(11, 'rm-101')]);
-  for (const op of ['verify_ship', 'harvest_reality', 'generate_swarm_brief', 'validate_and_sync', 'render_panel'] as const) {
+  for (const op of ['verify_ship', 'harvest_reality', 'generate_swarm_brief', 'validate_and_sync'] as const) {
     const params = { ...VALID_PARAMS[op], facts: FACTS };
     assert.deepEqual(send(op, { ...params, facts }), send(op, params), op);
   }
-  assert.deepEqual(send('render_panel', { ...VALID_PARAMS.render_panel, facts }), send('render_panel', VALID_PARAMS.render_panel));
 });
 
 test('a copied board with ambiguous option names cannot select an arbitrary option ID', () => {

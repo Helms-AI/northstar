@@ -362,8 +362,8 @@ function portfolioRollup({ projectPaths, roadmaps = [] }: PortfolioInput): Portf
 }
 
 /** Loading first gives the panel the engine's scores and every open idea. */
-function renderPanel({ repoPath, roadmap, view }: RenderInput, providerID: string): Panel {
-  return drawPanel(loadWorkspace({ repoPath, roadmap }, providerID), view);
+function renderPanel({ repoPath, roadmap, view, facts }: RenderInput, providerID: string): Panel {
+  return drawPanel(loadWorkspace({ repoPath, roadmap }, providerID), view, facts);
 }
 
 function planSync({ roadmap: saved, ...input }: GitHubSyncInput): GitHubSyncPlan {
