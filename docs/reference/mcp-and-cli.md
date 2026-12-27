@@ -124,7 +124,7 @@ After creating or editing an issue, Northstar checks membership again so a proje
 
 Use `harvest --project 7` or `northstar_harvest` with `project_number: "7"` to inspect the linked board. Check `github.projectError` and `evidenceAvailable` before using the result. A partial read cannot authorize a removal.
 
-The board needs Status, Tier, Horizon, Effort and Priority as single selects, Step ID as text, Start date and Target date as dates, and Iteration with two-week cycles. The engine reads enabled workflows and returns their names in `projectWorkflows`. It stops if none are enabled or a field, workflow or item query is incomplete. It never enables workflows. Compare the returned names with the intended template.
+The board needs Status, Tier, Horizon, Effort and Priority as single selects, Step ID as text, Start date and Target date as dates, and Iteration with two-week cycles. The engine reads enabled workflows and returns their names in `projectWorkflows`. It stops if none are enabled or a field, workflow or item query is incomplete. It never enables workflows. Compare the returned names with the intended template. See [Projects v2 Template Board](project-template.md) for the full 9-field, 4-view schema, `copyProjectV2` async readback verification, Status option ID preservation, and auto-add workflow guidance.
 
 Harvest returns board values in `github.projectFields`. Recognized changes to Status, Tier, Horizon or Effort on unlocked steps set a human pin in the returned registry. A locked step stays unchanged. For an already shipped step, `Done` matches `shipped` during harvest and when previewing a reopen. Setting `Done` on GitHub cannot establish shipment. Unmapped statuses and conflicts need review. Only the existing verification process can ship work.
 
@@ -162,6 +162,7 @@ If Northstar cannot identify or access the repository, `northstar_status` return
 ## Related Concepts
 
 - [Northstar Overview](../getting-started/overview.md)
+- [Projects v2 Template Board](project-template.md)
 - [Universal GitHub Wiki & Storage Contract](../architecture/wiki-contract.md)
 - [Event-Driven Webhook Router](../architecture/webhook-router.md)
 - [Design Patterns & Strict TypeScript](../architecture/patterns.md)
