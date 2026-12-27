@@ -17,6 +17,8 @@ import type {
 
 export type GitHubWebhookEventName =
   | 'gollum'
+  | 'projects_v2_item'
+  | 'sub_issues'
   | 'issues'
   | 'issue_comment'
   | 'pull_request'
@@ -25,6 +27,21 @@ export type GitHubWebhookEventName =
   | 'discussion_comment'
   | 'ping'
   | string;
+
+export const SUPPORTED_WEBHOOK_GITHUB_ACTIONS = [
+  'reconcile-wiki',
+  'harvest-roadmap',
+  'sync-project-v2',
+  'promote-step',
+] as const;
+
+export type WebhookGitHubAction = (typeof SUPPORTED_WEBHOOK_GITHUB_ACTIONS)[number];
+
+export function isSupportedWebhookGitHubAction(value: unknown): value is WebhookGitHubAction {
+  return typeof value === 'string' && (SUPPORTED_WEBHOOK_GITHUB_ACTIONS as readonly string[]).includes(value);
+}
+
+export const REPOSITORY_DISPATCH_EVENT_TYPE = 'northstar-webhook-event' as const;
 
 export type WebhookRouteTarget =
   | 'tri-agent-swarm'
@@ -55,7 +72,7 @@ export interface WebhookDispatchAction {
   readonly stepId?: string | null | undefined;
   readonly focusPrompt?: string | undefined;
   readonly agentBusRoom?: string | undefined;
-  readonly githubActions?: readonly string[] | undefined;
+  readonly githubActions?: readonly WebhookGitHubAction[] | undefined;
 }
 
 export interface WebhookRoutingDecision {
@@ -251,10 +268,10 @@ function extractContext(req: IncomingWebhookRequest): NormalizedWebhookContext {
   const isBotActor = senderType === 'Bot' || actor.endsWith('[bot]') || actor === 'northstar-bot';
 
   const commentObj = asRecord(payload.comment);
-  const issueObj = asRecord(payload.issue);
-  const bodySample = String(commentObj.body ?? issueObj.body ?? '');
+  const commentBody = typeof commentObj.body === 'string' ? commentObj.body : '';
   const hasManagedMarker =
-    req.event === 'issue_comment' && bodySample.includes('<!-- northstar:managed -->');
+    (req.event === 'issue_comment' || req.event === 'discussion_comment') &&
+    commentBody.includes('<!-- northstar:managed -->');
 
   return {
     event: req.event,
@@ -345,6 +362,120 @@ const WikiPageReconcileRule: WebhookRuleStrategy = {
   },
 };
 
+const PROJECT_V2_ITEM_ACTIONS = new Set([
+  'edited',
+  'created',
+  'restored',
+  'archived',
+  'deleted',
+  'converted',
+]);
+
+const ProjectItemUpdatedRule: WebhookRuleStrategy = {
+  name: 'project-v2-item-updated',
+  matches(ctx) {
+    if (ctx.event !== 'projects_v2_item') return false;
+    if (!ctx.action || !PROJECT_V2_ITEM_ACTIONS.has(ctx.action)) return false;
+    const item = asRecord(ctx.payload.projects_v2_item);
+    const contentType = typeof item.content_type === 'string' ? item.content_type : '';
+    return contentType === '' || contentType === 'Issue';
+  },
+  route(ctx) {
+    const changes = asRecord(ctx.payload.changes);
+    const fieldValue = asRecord(changes.field_value);
+    const fieldLabel = String(fieldValue.field_name ?? fieldValue.field_type ?? ctx.action ?? 'item');
+    const issue = asRecord(ctx.payload.issue);
+    const stepId = extractRoadmapIdFromBody(String(issue.body ?? ''));
+    return [
+      {
+        target: 'github-fast-path-sync',
+        priority: 'immediate',
+        autonomyMode: 'full-auto',
+        repo: ctx.repo,
+        stepId,
+        githubActions: ['sync-project-v2'],
+        reason: `Human (${ctx.actor}) updated Projects v2 item (${ctx.action ?? 'edited'}: ${fieldLabel}) — harvest board changes and reconcile fields.`,
+      },
+      {
+        target: 'agent-bus-room',
+        priority: 'normal',
+        autonomyMode: 'full-auto',
+        repo: ctx.repo,
+        stepId,
+        agentBusRoom: repositoryRoom(ctx.repo),
+        reason: `Broadcast Projects v2 board update (${fieldLabel}) to subscribed peers.`,
+      },
+    ];
+  },
+};
+
+const SUB_ISSUE_ACTIONS = new Set([
+  'sub_issue_added',
+  'sub_issue_removed',
+  'parent_issue_added',
+  'parent_issue_removed',
+  'sub_issue_completed',
+  'sub_issue_reopened',
+]);
+
+function isTrackedIssueRecord(issue: Record<string, unknown>): boolean {
+  return (
+    Boolean(extractRoadmapIdFromBody(String(issue.body ?? ''))) ||
+    (Array.isArray(issue.labels) && issue.labels.some((l) => asRecord(l).name === 'roadmap:step'))
+  );
+}
+
+const SubIssuesUpdatedRule: WebhookRuleStrategy = {
+  name: 'sub-issue-hierarchy-updated',
+  matches(ctx) {
+    if (ctx.event !== 'sub_issues') return false;
+    if (!ctx.action || !SUB_ISSUE_ACTIONS.has(ctx.action)) return false;
+    const parentIssue = asRecord(ctx.payload.parent_issue);
+    const subIssue = asRecord(ctx.payload.sub_issue);
+    return isTrackedIssueRecord(parentIssue) || isTrackedIssueRecord(subIssue);
+  },
+  route(ctx) {
+    const parentIssue = asRecord(ctx.payload.parent_issue);
+    const subIssue = asRecord(ctx.payload.sub_issue);
+    const stepId =
+      extractRoadmapIdFromBody(String(subIssue.body ?? '')) ??
+      extractRoadmapIdFromBody(String(parentIssue.body ?? ''));
+    const dispatches: WebhookDispatchAction[] = [];
+    if (ctx.action === 'sub_issue_completed') {
+      dispatches.push({
+        target: 'codex-reality-auditor',
+        priority: 'immediate',
+        autonomyMode: 'full-auto',
+        repo: ctx.repo,
+        stepId,
+        focusPrompt: `Sub-issue #${String(subIssue.number ?? '')} (${stepId ?? 'tracked step'}) completed under parent #${String(parentIssue.number ?? '')}. Verify exit_criteria against commits/PRs before marking shipped.`,
+        reason: 'Completed sub-issue requires code-grounded exit criteria verification.',
+      });
+    }
+    dispatches.push(
+      {
+        target: 'github-fast-path-sync',
+        priority: 'immediate',
+        autonomyMode: 'full-auto',
+        repo: ctx.repo,
+        stepId,
+        githubActions: ['harvest-roadmap'],
+        reason: `Human (${ctx.actor}) triggered sub_issues "${ctx.action ?? 'updated'}" — refresh issue hierarchy and dependency facts.`,
+      },
+      {
+        target: 'agent-bus-room',
+        priority: 'normal',
+        autonomyMode: 'full-auto',
+        repo: ctx.repo,
+        stepId,
+        agentBusRoom: repositoryRoom(ctx.repo),
+        reason: `Broadcast sub-issue hierarchy change (${ctx.action ?? 'updated'}) for ${stepId ?? 'issue'} to subscribed agents.`,
+      },
+    );
+    return dispatches;
+  },
+};
+
 const HumanPinLabelRule: WebhookRuleStrategy = {
   name: 'issue-human-pin-label-change',
   matches(ctx) {
@@ -352,9 +483,7 @@ const HumanPinLabelRule: WebhookRuleStrategy = {
     const issue = asRecord(ctx.payload.issue);
     const label = asRecord(ctx.payload.label);
     const labelName = String(label.name ?? '');
-    const isTracked =
-      Boolean(extractRoadmapIdFromBody(String(issue.body ?? ''))) ||
-      (Array.isArray(issue.labels) && issue.labels.some((l) => asRecord(l).name === 'roadmap:step'));
+    const isTracked = isTrackedIssueRecord(issue);
     return (
       isTracked &&
       (labelName.startsWith('tier:') || labelName.startsWith('horizon:') || labelName.startsWith('status:'))
@@ -371,8 +500,8 @@ const HumanPinLabelRule: WebhookRuleStrategy = {
         autonomyMode: 'full-auto',
         repo: ctx.repo,
         stepId,
-        githubActions: ['reconcile-human-pin', 'recompute-dag', 'push-wiki-roadmap', 'sync-project-v2'],
-        reason: `Human (${ctx.actor}) changed label "${labelName}" on tracked roadmap issue — fast-path wiki/DAG sync without LLM latency.`,
+        githubActions: ['sync-project-v2'],
+        reason: `Human (${ctx.actor}) changed label "${labelName}" on tracked roadmap issue — harvest human_pin and reconcile roadmap and board.`,
       },
       {
         target: 'agent-bus-room',
@@ -413,8 +542,8 @@ const TrackedIssueClosedRule: WebhookRuleStrategy = {
         autonomyMode: 'full-auto',
         repo: ctx.repo,
         stepId,
-        githubActions: ['check-unblocked-dependents', 'comment-unblocked-issues', 'update-wiki-dag'],
-        reason: 'Propagate unblocked dependency notifications to downstream GitHub Issues.',
+        githubActions: ['harvest-roadmap'],
+        reason: 'Refresh issue facts, blockers, and closing PR evidence after tracked issue closure.',
       },
     ];
   },
@@ -435,7 +564,7 @@ const MentionCommandRule: WebhookRuleStrategy = {
     const stepId = extractRoadmapIdFromBody(String(issueOrDisc.body ?? ''));
     const lower = body.toLowerCase();
 
-    if (lower.includes('@northstar promote')) {
+    if (lower.includes('@northstar promote') && stepId) {
       return [
         {
           target: 'github-fast-path-sync',
@@ -443,8 +572,8 @@ const MentionCommandRule: WebhookRuleStrategy = {
           autonomyMode: 'full-auto',
           repo: ctx.repo,
           stepId,
-          githubActions: ['promote-to-very-important', 'create-or-update-issue', 'push-wiki-roadmap'],
-          reason: `${ctx.actor} explicitly commanded "@northstar promote".`,
+          githubActions: ['promote-step'],
+          reason: `${ctx.actor} explicitly commanded "@northstar promote" for ${stepId}.`,
         },
       ];
     }
@@ -508,7 +637,8 @@ const MergedPullRequestRule: WebhookRuleStrategy = {
         priority: 'batched',
         autonomyMode: 'full-auto',
         repo: ctx.repo,
-        reason: 'Optionally dispatch northstar-pr-merged workflow when no local workstation agent is connected.',
+        githubActions: ['harvest-roadmap'],
+        reason: `Dispatch ${REPOSITORY_DISPATCH_EVENT_TYPE} workflow to refresh roadmap evidence when no local workstation agent is connected.`,
       },
     ];
   },
@@ -578,6 +708,8 @@ const DiscussionActivityRule: WebhookRuleStrategy = {
 export const DEFAULT_WEBHOOK_RULES: readonly WebhookRuleStrategy[] = Object.freeze([
   TrajectoryWikiEditedRule,
   WikiPageReconcileRule,
+  ProjectItemUpdatedRule,
+  SubIssuesUpdatedRule,
   HumanPinLabelRule,
   TrackedIssueClosedRule,
   MentionCommandRule,

@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- The [webhook router](architecture/webhook-router.md) now routes `projects_v2_item` and `sub_issues` events, removes dead action names, validates `ALLOWED_REPOS` slugs, and wires every emitted action (`reconcile-wiki`, `harvest-roadmap`, `sync-project-v2`, `promote-step`) plus `northstar-webhook-event` `repository_dispatch` through `webhook-execute`.
+
 - The [native roadmap provider](architecture/native-provider.md#which-side-wins) treats Done on a board as Shipped, as the command line already does. A shipped step now sets Done and closes its issue.
 
 - [Issue evidence](reference/mcp-and-cli.md#review-issue-evidence) connects merged pull requests and published releases to roadmap steps. Issue refreshes preserve Wiki and Discussion links.

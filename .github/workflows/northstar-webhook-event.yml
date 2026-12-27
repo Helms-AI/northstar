@@ -1,0 +1,28 @@
+name: northstar-webhook-event
+
+on:
+  repository_dispatch:
+    types: [northstar-webhook-event]
+
+permissions:
+  contents: read
+  issues: read
+
+concurrency:
+  group: northstar-webhook-event-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  execute:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Execute wired Northstar webhook actions (dry-run)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NORTHSTAR_WEBHOOK_PAYLOAD: ${{ toJson(github.event.client_payload) }}
+        run: |
+          printf '%s' "$NORTHSTAR_WEBHOOK_PAYLOAD" | node scripts/northstar.mts webhook-execute --stdin --project none --dry-run
