@@ -47,7 +47,6 @@ export default defineConfig({
     setupFiles: ['./src/test-setup.ts'],
     coverage: {
       provider: 'v8',
-      all: true,
       include: ['src/**/*.{ts,tsx}', 'worker/**/*.ts'],
       exclude: ['src/**/*.spec.{ts,tsx}', 'src/test-setup.ts'],
       reporter: ['text', 'json-summary', 'json'],
