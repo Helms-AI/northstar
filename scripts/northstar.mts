@@ -24,6 +24,7 @@ import {
 } from '../lib/core/types.mts';
 import { parseIssueEdits } from '../lib/runtime/issue-edits.mts';
 import { parseSchedule } from '../lib/runtime/project-sync.mts';
+import { executeWebhookDispatches, type WebhookDispatchEnvelopeInput } from '../lib/runtime/webhook-actions.mts';
 import { NorthstarRuntimeFacade } from '../lib/runtime/github-adapter.mts';
 import { serveAgentBusExtension } from '../lib/runtime/agent-bus-extension.mts';
 import { serveMcp } from '../lib/runtime/mcp-server.mts';
@@ -95,6 +96,7 @@ Usage:
   northstar sync --file <Roadmap-Registry.md|registry.json> [--trajectory <Trajectory.md>] [--base-revision <sha>] [--wiki auto|off] [--mode full-auto|wiki-auto|review] [--project auto|none|<num>] [--allow-partial] [--dry-run] [--no-push]
   northstar swarm-statement [--repo <owner/name>] [--mode full-auto|wiki-auto|review] [--peer-mode hybrid|bus-only|cli-only] [--focus <text>] [--project <num>] [--json] [--execute] [--wiki auto|off]
   northstar webhook-route --event <github-event> --file <payload.json> [--delivery-id <uuid>]
+  northstar webhook-execute (--file <payload.json> | --stdin) [--repo <owner/name>] [--repo-path <dir>] [--wiki auto|off] [--project auto|none|<num>] [--dry-run] [--no-push]
   northstar template <trajectory|sidebar|labels> [--repo <owner/name>]
 `);
 }
@@ -347,6 +349,39 @@ async function main(): Promise<void> {
     });
     console.log(JSON.stringify(decision, null, 2));
     if (!decision.ok) process.exitCode = 1;
+    return;
+  }
+
+  if (cmd === 'webhook-execute') {
+    const wikiMode = parseWikiMode();
+    if (!wikiMode) return;
+    let rawBody: string;
+    if (flags.stdin === true) {
+      const chunks: Buffer[] = [];
+      for await (const chunk of process.stdin) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8'));
+      }
+      rawBody = Buffer.concat(chunks).toString('utf8');
+    } else if (typeof flags.file === 'string') {
+      rawBody = fs.readFileSync(workspacePath(flags.file), 'utf8');
+    } else {
+      console.error('Error: --file <payload.json> or --stdin is required');
+      process.exitCode = 1;
+      return;
+    }
+    const repoPath = typeof flags['repo-path'] === 'string' ? path.resolve(flags['repo-path']) : process.cwd();
+    const repo = workspaceRepo(repoPath, typeof flags.repo === 'string' ? flags.repo : null);
+    const envelope = JSON.parse(rawBody) as WebhookDispatchEnvelopeInput;
+    const report = executeWebhookDispatches(envelope, runtime, {
+      repo,
+      repoPath,
+      wikiMode,
+      projectNumber,
+      dryRun: Boolean(flags['dry-run']),
+      push: !flags['no-push'],
+    });
+    console.log(JSON.stringify(report, null, 2));
+    if (!report.ok) process.exitCode = 1;
     return;
   }
 

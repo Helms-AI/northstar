@@ -21,12 +21,14 @@ export interface HandlerEnv extends Omit<WorkerRuntimeEnv, 'REPO_ROUTER'> {
 
 const MAX_BODY_BYTES = 256 * 1024;
 
+const REPO_SLUG_PATTERN = /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/;
+
 function parseAllowedRepos(raw: string | undefined): Set<string> {
   return new Set(
     String(raw ?? '')
       .split(',')
       .map((s) => s.trim().toLowerCase())
-      .filter(Boolean),
+      .filter((s) => REPO_SLUG_PATTERN.test(s)),
   );
 }
 

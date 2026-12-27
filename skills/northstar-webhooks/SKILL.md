@@ -18,12 +18,14 @@ Before a dispatched workflow writes to GitHub, run `northstar_status` using that
 
 | GitHub Event | Condition | Routed Targets & Actions |
 | :--- | :--- | :--- |
-| `gollum` | Human edits `/wiki/Trajectory` | `agent-bus-room` + `tri-agent-swarm` + `antigravity-wakeup` (immediate re-alignment) |
-| `issues` (`labeled`/`unlabeled`) | Human changes `tier:*`, `horizon:*`, or `status:*` on tracked step | `github-fast-path-sync` (instant `human_pin: true` + DAG re-render without LLM latency) + `agent-bus-room` |
-| `issues` (`closed`) | Tracked step issue closed | `codex-reality-auditor` (verify `exit_criteria` in commits) + `github-fast-path-sync` (notify unblocked downstream issues) |
-| `issue_comment` / `discussion_comment` | Mentions `@northstar` (`promote`, `audit`, or free-form) | Targeted fast-path, `codex-reality-auditor`, or full `tri-agent-swarm` + `antigravity-wakeup` |
+| `gollum` | Human edits `/wiki/Trajectory` or other Wiki page | `github-fast-path-sync` (`reconcile-wiki`) + `agent-bus-room` + `tri-agent-swarm` + `antigravity-wakeup` (for Trajectory) |
+| `projects_v2_item` | Human updates board status, field, or iteration on an `Issue` item | `github-fast-path-sync` (`sync-project-v2`) + `agent-bus-room` |
+| `sub_issues` | Parent/child link or completion change on a tracked roadmap issue | `github-fast-path-sync` (`harvest-roadmap`) + `agent-bus-room` (+ `codex-reality-auditor` on `sub_issue_completed`) |
+| `issues` (`labeled`/`unlabeled`) | Human changes `tier:*`, `horizon:*`, or `status:*` on tracked step | `github-fast-path-sync` (`sync-project-v2`) + `agent-bus-room` |
+| `issues` (`closed`) | Tracked step issue closed | `codex-reality-auditor` (verify `exit_criteria` in commits) + `github-fast-path-sync` (`harvest-roadmap`) |
+| `issue_comment` / `discussion_comment` | Mentions `@northstar` (`promote`, `audit`, or free-form) | `github-fast-path-sync` (`promote-step` when tracked), `codex-reality-auditor`, or full `tri-agent-swarm` + `antigravity-wakeup` |
 | `release` (`published`) | New release published | `tri-agent-swarm` + `agent-bus-room` + `antigravity-wakeup` (horizon completion & next-horizon brainstorm) |
-| `pull_request` (`closed` + `merged`) | PR merged to default branch | `debounce-aggregator` (coalesces noisy PR bursts) + `github-repository-dispatch` fallback |
+| `pull_request` (`closed` + `merged`) | PR merged to default branch | `debounce-aggregator` (coalesces noisy PR bursts) + `github-repository-dispatch` (`harvest-roadmap` via `northstar-webhook-event`) |
 | `discussion` / `discussion_comment` | Activity on tracked `<!-- roadmap-id: rm-NNN -->` thread | `claude-strategist` (synthesizes human brainstorm feedback) |
 
 ## Testing & Simulation

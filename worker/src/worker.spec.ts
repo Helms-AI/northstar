@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  REPOSITORY_DISPATCH_EVENT_TYPE,
+  SUPPORTED_WEBHOOK_GITHUB_ACTIONS,
   signAgentBusWebhookSignature,
   signGitHubSignature256,
 } from '../../lib/core/webhook-router.mts';
@@ -274,5 +276,144 @@ describe('Northstar Cloudflare Webhook Router Worker', () => {
     expect(calls.length).toBe(2);
     expect(results.find((r) => r.channel === 'agent-bus-ingress')?.ok).toBe(false);
     expect(results.find((r) => r.channel === 'github-repository-dispatch')?.ok).toBe(true);
+  });
+
+  it('routes signed projects_v2_item and sub_issues webhooks, deduplicates retries, and filters bot loops', async () => {
+    const env = createMockEnv();
+
+    const projectPayload = JSON.stringify({
+      action: 'edited',
+      repository: { full_name: 'acme/widget' },
+      sender: { login: 'alice', type: 'User' },
+      projects_v2_item: { node_id: 'PVTI_1', content_type: 'Issue' },
+      changes: { field_value: { field_name: 'Status', field_type: 'single_select' } },
+    });
+    const projectSig = await signGitHubSignature256(projectPayload, 'gh-test-secret');
+    const projectRes = await handleWorkerFetch(
+      new Request('https://webhook.northstar.helms.ai/webhooks/github', {
+        method: 'POST',
+        headers: {
+          'x-github-event': 'projects_v2_item',
+          'x-github-delivery': 'pv2-worker-1',
+          'x-hub-signature-256': projectSig,
+        },
+        body: projectPayload,
+      }),
+      env,
+    );
+    expect(projectRes.status).toBe(202);
+    const projectJson = (await projectRes.json()) as {
+      ruleMatched: string;
+      dispatches: Array<{ target: string; githubActions?: string[] }>;
+    };
+    expect(projectJson.ruleMatched).toBe('project-v2-item-updated');
+    expect(projectJson.dispatches.find((d) => d.target === 'github-fast-path-sync')?.githubActions).toEqual(['sync-project-v2']);
+
+    const projectDup = await handleWorkerFetch(
+      new Request('https://webhook.northstar.helms.ai/webhooks/github', {
+        method: 'POST',
+        headers: {
+          'x-github-event': 'projects_v2_item',
+          'x-github-delivery': 'pv2-worker-1',
+          'x-hub-signature-256': projectSig,
+        },
+        body: projectPayload,
+      }),
+      env,
+    );
+    expect(projectDup.status).toBe(200);
+    expect(((await projectDup.json()) as { duplicate: boolean }).duplicate).toBe(true);
+
+    const subPayload = JSON.stringify({
+      action: 'sub_issue_added',
+      repository: { full_name: 'acme/widget' },
+      sender: { login: 'alice', type: 'User' },
+      parent_issue: { number: 15, body: '<!-- roadmap-id: rm-015 -->' },
+      sub_issue: { number: 23, body: '<!-- roadmap-id: rm-023 -->' },
+    });
+    const subSig = await signGitHubSignature256(subPayload, 'gh-test-secret');
+    const subRes = await handleWorkerFetch(
+      new Request('https://webhook.northstar.helms.ai/webhooks/github', {
+        method: 'POST',
+        headers: {
+          'x-github-event': 'sub_issues',
+          'x-github-delivery': 'sub-worker-1',
+          'x-hub-signature-256': subSig,
+        },
+        body: subPayload,
+      }),
+      env,
+    );
+    expect(subRes.status).toBe(202);
+    const subJson = (await subRes.json()) as {
+      ruleMatched: string;
+      dispatches: Array<{ target: string; githubActions?: string[] }>;
+    };
+    expect(subJson.ruleMatched).toBe('sub-issue-hierarchy-updated');
+    expect(subJson.dispatches.find((d) => d.target === 'github-fast-path-sync')?.githubActions).toEqual(['harvest-roadmap']);
+
+    // Bot-authored sub_issues event is filtered by anti-loop
+    const botSubPayload = JSON.stringify({
+      action: 'sub_issue_added',
+      repository: { full_name: 'acme/widget' },
+      sender: { login: 'github-actions[bot]', type: 'Bot' },
+      parent_issue: { number: 15, body: '<!-- roadmap-id: rm-015 -->' },
+      sub_issue: { number: 23, body: '<!-- roadmap-id: rm-023 -->' },
+    });
+    const botSubSig = await signGitHubSignature256(botSubPayload, 'gh-test-secret');
+    const botSubRes = await handleWorkerFetch(
+      new Request('https://webhook.northstar.helms.ai/webhooks/github', {
+        method: 'POST',
+        headers: {
+          'x-github-event': 'sub_issues',
+          'x-github-delivery': 'sub-worker-bot-1',
+          'x-hub-signature-256': botSubSig,
+        },
+        body: botSubPayload,
+      }),
+      env,
+    );
+    expect(botSubRes.status).toBe(200);
+    expect(((await botSubRes.json()) as { filteredBotLoop: boolean }).filteredBotLoop).toBe(true);
+  });
+
+  it('ignores malformed allowlist entries and emits only wired repository_dispatch payloads', async () => {
+    const env = createMockEnv({ ALLOWED_REPOS: '*, invalid-slug, acme/widget, acme/widget/extra' });
+    const health = await handleWorkerFetch(new Request('https://webhook.northstar.helms.ai/health'), env);
+    const healthJson = (await health.json()) as { allowedRepoCount: number };
+    expect(healthJson.allowedRepoCount).toBe(1);
+
+    let sentBody = '';
+    const mockFetch: typeof fetch = async (_input, init) => {
+      sentBody = String(init?.body ?? '');
+      return new Response(null, { status: 204 });
+    };
+    const adapter = new GitHubRepositoryDispatchAdapter('gh-token');
+    const payload = {
+      repo: 'acme/widget',
+      deliveryId: 'del-dispatch-1',
+      ruleMatched: 'project-v2-item-updated',
+      dispatches: [
+        {
+          target: 'github-fast-path-sync' as const,
+          priority: 'immediate' as const,
+          autonomyMode: 'full-auto' as const,
+          repo: 'acme/widget',
+          githubActions: ['sync-project-v2' as const],
+          reason: 'Board field updated',
+        },
+      ],
+    };
+    expect(adapter.canHandle(payload)).toBe(true);
+    const res = await adapter.send(payload, mockFetch);
+    expect(res.ok).toBe(true);
+    const parsed = JSON.parse(sentBody) as {
+      event_type: string;
+      client_payload: { dispatches: Array<{ githubActions?: string[] }> };
+    };
+    expect(parsed.event_type).toBe(REPOSITORY_DISPATCH_EVENT_TYPE);
+    for (const action of parsed.client_payload.dispatches[0]?.githubActions ?? []) {
+      expect(SUPPORTED_WEBHOOK_GITHUB_ACTIONS).toContain(action);
+    }
   });
 });
