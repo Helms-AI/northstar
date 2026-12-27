@@ -248,8 +248,8 @@ The result has these fields:
 | `baseRevision` | The roadmap's revision |
 
 - **Add the missing fields before you send an action.** These are `repoPath`, the saved roadmap, any facts, and `actor`. Set `actor` to `human` only when a person used the control.
-- **Two actions are for the host alone.** `sync_github` opens the host's review of a new plan. `open_url` opens a page, and the host must first check that it is on `https://github.com/` and belongs to the project. No screen offers either one yet.
-- **Shipping can still be held back.** The panel accepts facts but does not use them yet, so it offers "Mark shipped" even when the linked issue is open. `verify_ship` then keeps the status.
+- **Two actions are for the host alone.** When `facts.github` is present for the project's repository, the panel offers one `sync_github` action with `{}` to open the host's sync review, and `open_url` actions for safe `https://github.com/` pages inside the repository or its readable board. Links outside those rules stay plain text. Without `facts.github`, the panel shows one plain offline notice and offers neither action.
+- **Shipping can still be held back.** The panel shows live GitHub issue state, board status and iteration, sub-issue progress, linked pull requests, release evidence, and drift notes from `facts.github`, but it still offers "Mark shipped" when all criteria are verified even if the linked issue is open. `verify_ship` then keeps the status.
 - **Long text is shortened.** A label holds 240 bytes and a text holds 4,000 characters. Control characters and invisible marks are removed.
 - **A very long step opens without edits,** because each edit repeats the whole step. The panel says so. This starts at about 90 KB.
 
