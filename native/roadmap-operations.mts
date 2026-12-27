@@ -369,7 +369,7 @@ function renderPanel({ repoPath, roadmap, view }: RenderInput, providerID: strin
 function planSync({ roadmap: saved, ...input }: GitHubSyncInput): GitHubSyncPlan {
   if (!saved) throw new Refusal('NOT_FOUND', 'The project has no saved roadmap.');
   const roadmap = openRoadmap(input.repoPath, saved);
-  return planGitHubSync(roadmap, input, (step) => toEngineStep({ ...step, dependsOn: [] }));
+  return planGitHubSync(roadmap, input, (step) => toEngineStep({ ...step, dependsOn: [] }), { includeMetadata: false });
 }
 
 export const OPERATIONS: { readonly [K in OperationName]: (input: RoadmapOperations[K]['input'], providerID: string) => RoadmapOperations[K]['result'] } = {

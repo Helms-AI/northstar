@@ -8,11 +8,50 @@ import { compareIssueLabels } from '../lib/core/eip-orchestration.mts';
 import { DEFAULT_PROMOTE_TIERS, EFFORTS, HORIZONS, STANDARD_LABELS, STATUSES, STEP_ID_PATTERN, TIERS, type RoadmapStep } from '../lib/core/types.mts';
 import {
   Refusal, type Board, type BoardField, type BoardItem, type BoardOption, type GitHubChange, type GitHubFacts, type GitHubIssue, type GitHubSyncInput, type GitHubSyncPlan, type GitHubWrite, type IssueRef,
-  type Roadmap, type SkippedField, type SkipReason, type Step, type StepChange, type SyncAnswer, type SyncDecision, type SyncedStep, type SyncField, type SyncValues, type Unread, type UnreadReason,
+  type PullRequest, type Roadmap, type SkippedField, type SkipReason, type Step, type StepChange, type SyncAnswer, type SyncDecision, type SyncedStep, type SyncField, type SyncValues, type Unread, type UnreadReason,
 } from './roadmap-contract.mts';
+
+/**
+ * Engine-internal GitHub-owned step fields synced by the native planner.
+ * Kept engine-internal and optional because @helms-ai/northstar-roadmap@1.4.0
+ * closes Step and StepChange with additionalProperties: false.
+ */
+export interface StepMetadata {
+  readonly priority?: string | undefined;
+  readonly startDate?: string | undefined;
+  readonly targetDate?: string | undefined;
+  readonly assignees?: readonly string[] | undefined;
+  readonly milestone?: string | undefined;
+  readonly parent?: readonly IssueRef[] | undefined;
+  readonly subIssues?: readonly IssueRef[] | undefined;
+  readonly pullRequests?: readonly PullRequest[] | undefined;
+}
+
+export type PlannerStep = Step & StepMetadata;
+export type PlannerStepChange = StepChange & StepMetadata;
+
+export interface PlannerRoadmap extends Omit<Roadmap, 'steps'> {
+  readonly steps: readonly PlannerStep[];
+}
+
+export interface PlannerSyncPlan extends Omit<GitHubSyncPlan, 'updates'> {
+  readonly updates: readonly PlannerStepChange[];
+}
+
+export interface PlanGitHubSyncOptions {
+  /** Include engine-internal GitHub-owned metadata fields in step updates.
+   *  Defaults to true for engine-internal callers; set false for strict 1.4.0 wire replies. */
+  readonly includeMetadata?: boolean | undefined;
+}
 
 /** Makes the engine's copy of a step, which its label rules need. */
 type ToEngineStep = (step: Step) => RoadmapStep;
+
+const METADATA_BOARD_FIELDS = [
+  { key: 'priority', name: 'Priority', kind: 'single-select' },
+  { key: 'startDate', name: 'Start date', kind: 'date' },
+  { key: 'targetDate', name: 'Target date', kind: 'date' },
+] as const;
 
 const CHOICES = {
   status: { board: 'Status', words: STATUSES }, tier: { board: 'Tier', words: TIERS }, horizon: { board: 'Horizon', words: HORIZONS }, effort: { board: 'Effort', words: EFFORTS },
@@ -24,7 +63,25 @@ const STEP_LABEL = 'roadmap:step';
 const STANDARD = new Set(STANDARD_LABELS.map(({ name }) => name));
 
 const refOf = ({ repo, number }: IssueRef): IssueRef => ({ repo, number });
+const prOf = ({ repo, number, state, mergeCommit }: PullRequest): PullRequest =>
+  ({ repo, number, state, ...(mergeCommit === undefined ? {} : { mergeCommit }) });
 const isLocked = ({ humanPin, status }: Step): boolean => humanPin || status === 'blocked' || status === 'parked';
+
+function isIsoDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const time = Date.parse(`${value}T00:00:00Z`);
+  return Number.isFinite(time) && new Date(time).toISOString().startsWith(value);
+}
+
+const sameStrings = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && a.every((value, index) => value.toLowerCase() === b[index]?.toLowerCase());
+const sameRefs = (a: readonly IssueRef[], b: readonly IssueRef[]): boolean =>
+  a.length === b.length && a.every((value, index) => b[index] !== undefined && refKey(value) === refKey(b[index]));
+const samePullRequests = (a: readonly PullRequest[], b: readonly PullRequest[]): boolean =>
+  a.length === b.length && a.every((value, index) => {
+    const other = b[index];
+    return other !== undefined && refKey(value) === refKey(other) && value.state === other.state && (value.mergeCommit ?? '') === (other.mergeCommit ?? '');
+  });
 
 function wordOf(values: SyncValues, field: ChoiceField): string | undefined {
   return field === 'effort' ? (values.effort === undefined ? undefined : EFFORTS[values.effort - 1]) : values[field];
@@ -46,7 +103,7 @@ const familyWords = (labels: readonly string[], field: ChoiceField): readonly st
   labels.filter((label) => STANDARD.has(label) && label.startsWith(`${field}:`)).map((label) => label.slice(field.length + 1));
 
 /** The issue fields that the plan compares. The host leaves out what it could not read. If it sends a value anyway, the value can be partial. */
-const COMPARED = ['labels', 'item', 'blockedBy', 'criteria'] as const satisfies readonly (keyof GitHubIssue)[];
+const COMPARED = ['labels', 'item', 'blockedBy', 'criteria', 'assignees', 'milestone', 'parent', 'subIssues', 'pullRequests'] as const satisfies readonly (keyof GitHubIssue)[];
 
 function withoutUnread(facts: GitHubFacts): GitHubFacts {
   const issues = facts.issues.map((issue) => {
@@ -82,7 +139,7 @@ interface FieldView {
 const reasonFor = (unread: readonly Unread[], field: string): UnreadReason => unread.find((entry) => entry.field === field)?.reason ?? 'incomplete';
 
 /** Reports each field that the board lacks once, not once for each step. */
-function openBoard({ board, unread }: GitHubFacts, skipped: SkippedField[]): BoardView {
+function openBoard({ board, unread }: GitHubFacts, skipped: SkippedField[], includeMetadata: boolean): BoardView {
   const fields = new Map<string, FieldView>();
   for (const name of [...CHOICE_FIELDS.map((field) => CHOICES[field].board), STEP_ID_FIELD]) {
     const kind = name === STEP_ID_FIELD ? 'text' : 'single-select';
@@ -96,7 +153,95 @@ function openBoard({ board, unread }: GitHubFacts, skipped: SkippedField[]): Boa
     if (field?.kind === kind) fields.set(name, { field, options });
     else if (board) skipped.push({ field: name, reason: 'no-field' });
   }
+  if (includeMetadata && board) {
+    for (const { name, kind } of METADATA_BOARD_FIELDS) {
+      const matches = board.fields.filter(entry => wordKey(entry.name) === wordKey(name));
+      if (matches.length === 0) continue;
+      const [field] = matches;
+      const options = kind === 'single-select' ? projectOptions(field?.options ?? []) : new Map<string, BoardOption>();
+      if (matches.length > 1 || !options) {
+        skipped.push({ field: name, reason: 'ambiguous' });
+        continue;
+      }
+      if (field?.kind === kind) fields.set(name, { field, options });
+      else skipped.push({ field: name, reason: 'no-field' });
+    }
+  }
   return { board, unread: board ? undefined : unread.find(({ field }) => field === 'board')?.reason, fields };
+}
+
+/** GitHub always wins for priority, start/target dates, assignees, milestones and issue links. Missing or unread data never changes saved values. */
+function metadataUpdatesFor(step: PlannerStep, issue: GitHubIssue, view: BoardView, skipped: SkippedField[]): StepMetadata {
+  const updates: { -readonly [K in keyof StepMetadata]?: StepMetadata[K] } = {};
+  if (!view.unread) {
+    for (const { key, name, kind } of METADATA_BOARD_FIELDS) {
+      const entry = view.fields.get(name);
+      if (!entry) continue;
+      if (!issue.item) {
+        if (issue.unread.some((u) => u.field === 'item')) {
+          skipped.push({ stepID: step.id, field: key, reason: reasonFor(issue.unread, 'item') });
+        }
+        continue;
+      }
+      const shown = boardValue(issue.item[0], entry.field);
+      let next = '';
+      if (shown !== '') {
+        if (kind === 'single-select') {
+          const matched = entry.options.get(wordKey(shown));
+          if (!matched) {
+            skipped.push({ stepID: step.id, field: key, reason: 'unknown-value' });
+            continue;
+          }
+          next = matched.name;
+        } else {
+          if (!isIsoDate(shown)) {
+            skipped.push({ stepID: step.id, field: key, reason: 'unknown-value' });
+            continue;
+          }
+          next = shown;
+        }
+      }
+      if ((step[key] ?? '') !== next) updates[key] = next;
+    }
+  }
+
+  const unreadReason = (field: string): UnreadReason | undefined => issue.unread.find((entry) => entry.field === field)?.reason;
+  if (issue.assignees === undefined) {
+    const reason = unreadReason('assignees');
+    if (reason) skipped.push({ stepID: step.id, field: 'assignees', reason });
+  } else if (!sameStrings(step.assignees ?? [], issue.assignees)) {
+    updates.assignees = [...issue.assignees];
+  }
+
+  if (issue.milestone === undefined) {
+    const reason = unreadReason('milestone');
+    if (reason) skipped.push({ stepID: step.id, field: 'milestone', reason });
+  } else if ((step.milestone ?? '') !== issue.milestone) {
+    updates.milestone = issue.milestone;
+  }
+
+  if (issue.parent === undefined) {
+    const reason = unreadReason('parent');
+    if (reason) skipped.push({ stepID: step.id, field: 'parent', reason });
+  } else if (!sameRefs(step.parent ?? [], issue.parent)) {
+    updates.parent = issue.parent.map(refOf);
+  }
+
+  if (issue.subIssues === undefined) {
+    const reason = unreadReason('subIssues');
+    if (reason) skipped.push({ stepID: step.id, field: 'subIssues', reason });
+  } else if (!sameRefs(step.subIssues ?? [], issue.subIssues)) {
+    updates.subIssues = issue.subIssues.map(refOf);
+  }
+
+  if (issue.pullRequests === undefined) {
+    const reason = unreadReason('pullRequests');
+    if (reason) skipped.push({ stepID: step.id, field: 'pullRequests', reason });
+  } else if (!samePullRequests(step.pullRequests ?? [], issue.pullRequests)) {
+    updates.pullRequests = issue.pullRequests.map(prOf);
+  }
+
+  return updates;
 }
 
 const boardValue = (item: BoardItem | undefined, { name }: BoardField): string => item?.values.find(({ field }) => field === name)?.value ?? '';
@@ -109,7 +254,7 @@ type Outcome =
 
 /** Everything known about a step and its issue. */
 interface Pair {
-  readonly step: Step;
+  readonly step: PlannerStep;
   readonly issue: GitHubIssue;
   readonly base: SyncedStep | undefined;
 }
@@ -208,10 +353,10 @@ interface Matches {
   readonly pairs: readonly Pair[];
   readonly links: Links;
   /** Steps that need a new issue. */
-  readonly missing: readonly Step[];
+  readonly missing: readonly PlannerStep[];
 }
 
-function matchIssues({ steps }: Roadmap, { repo, issues, issuesComplete }: GitHubFacts, shared: ReadonlySet<string>, synced: readonly SyncedStep[], skipped: SkippedField[]): Matches {
+function matchIssues({ steps }: PlannerRoadmap, { repo, issues, issuesComplete }: GitHubFacts, shared: ReadonlySet<string>, synced: readonly SyncedStep[], skipped: SkippedField[]): Matches {
   const byKey = new Map(issues.map((issue) => [refKey(issue), issue]));
   if (byKey.size !== issues.length) throw new Refusal('INVALID_PARAMS', 'The facts repeat an issue.');
   const own = repo.toLowerCase();
@@ -353,8 +498,26 @@ function agreedValues({ pair: { step, base }, values }: Decided, writes: readonl
   return agreed;
 }
 
-export function planGitHubSync(roadmap: Roadmap, { facts, synced = [], answers: given = [], actor }: Omit<GitHubSyncInput, 'roadmap'>, toEngineStep: ToEngineStep): GitHubSyncPlan {
+export function planGitHubSync(
+  roadmap: Roadmap,
+  input: Omit<GitHubSyncInput, 'roadmap'>,
+  toEngineStep: ToEngineStep,
+  options: { readonly includeMetadata: false },
+): GitHubSyncPlan;
+export function planGitHubSync(
+  roadmap: PlannerRoadmap,
+  input: Omit<GitHubSyncInput, 'roadmap'>,
+  toEngineStep: ToEngineStep,
+  options?: PlanGitHubSyncOptions,
+): PlannerSyncPlan;
+export function planGitHubSync(
+  roadmap: PlannerRoadmap,
+  { facts, synced = [], answers: given = [], actor }: Omit<GitHubSyncInput, 'roadmap'>,
+  toEngineStep: ToEngineStep,
+  options: PlanGitHubSyncOptions = {},
+): PlannerSyncPlan {
   if (!facts.github) throw new Refusal('INVALID_PARAMS', 'params.facts.github is missing.');
+  const includeMetadata = options.includeMetadata !== false;
   const github = withoutUnread(facts.github);
   if (github.repo.toLowerCase() !== roadmap.repoSlug.toLowerCase()) throw new Refusal('INVALID_PARAMS', 'The GitHub facts belong to another repository.');
   if (given.length > 0 && actor !== 'human') throw new Refusal('DENIED', 'Only a person can answer a decision.');
@@ -362,7 +525,7 @@ export function planGitHubSync(roadmap: Roadmap, { facts, synced = [], answers: 
   const answers = new Map(given.map((answer) => [questionKey(answer), answer]));
 
   const skipped: SkippedField[] = [];
-  const view = openBoard(github, skipped);
+  const view = openBoard(github, skipped, includeMetadata);
   const { pairs, links, missing } = matchIssues(roadmap, github, sharedItems(facts.github.issues), synced, skipped);
   const merged = new Map(pairs.map((pair) => [pair.step.id, answerTo(answers, pair, 'dependsOn', mergeDependencies(pair, links))]));
   const edges = new Map(roadmap.steps.map(({ id, dependsOn }) => {
@@ -379,7 +542,7 @@ export function planGitHubSync(roadmap: Roadmap, { facts, synced = [], answers: 
   const changes: GitHubChange[] = missing.map((step) => named(step.id, {
     create_issue: { repo: github.repo, title: `[${step.id}] ${step.title}`, body: issueBody(step), labels: compareIssueLabels(toEngineStep(step), []).add },
   }));
-  const updates: StepChange[] = [];
+  const updates: PlannerStepChange[] = [];
   const decisions: SyncDecision[] = [];
   const agreed: SyncedStep[] = [];
   for (const pair of pairs) {
@@ -410,14 +573,17 @@ export function planGitHubSync(roadmap: Roadmap, { facts, synced = [], answers: 
     if (!issue.criteria) skipped.push({ stepID: step.id, field: 'exitCriteria', reason: reasonFor(issue.unread, 'criteria') });
     else if (issue.criteria.length === 0) skipped.push({ stepID: step.id, field: 'exitCriteria', reason: 'no-section' });
 
+    const metadata = includeMetadata ? metadataUpdatesFor(step, issue, view, skipped) : {};
     const decided: Decided = { pair, values };
     const writes = writesFor(decided, view, links, toEngineStep);
     if (!waiting) {
       changes.push(...writes.map((write) => named(step.id, write)));
       const link = step.issueNumber === undefined ? { issueNumber: issue.number } : {};
-      // Every value in an update comes from GitHub, where a person set it. The pin keeps agents from changing it.
+      // Every two-way value in an update comes from GitHub, where a person set it. The pin keeps agents from changing it.
       const pin = Object.keys(update).length > 0 && !step.humanPin ? { humanPin: true } : {};
-      if (Object.keys(update).length + Object.keys(link).length > 0) updates.push({ id: step.id, ...link, ...update, ...pin });
+      if (Object.keys(update).length + Object.keys(link).length + Object.keys(metadata).length > 0) {
+        updates.push({ id: step.id, ...link, ...update, ...metadata, ...pin });
+      }
     }
     const same = agreedValues(decided, writes, links);
     if (Object.keys(same).length > 0) agreed.push({ stepID: step.id, issue: refOf(issue), ...same });
