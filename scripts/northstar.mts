@@ -24,7 +24,7 @@ import {
 } from '../lib/core/types.mts';
 import { parseIssueEdits } from '../lib/runtime/issue-edits.mts';
 import { parseSchedule } from '../lib/runtime/project-sync.mts';
-import { executeWebhookDispatches, type WebhookDispatchEnvelopeInput } from '../lib/runtime/webhook-actions.mts';
+import { executeWebhookDispatches, parseWebhookDispatchEnvelope, WebhookPayloadError } from '../lib/runtime/webhook-actions.mts';
 import { NorthstarRuntimeFacade } from '../lib/runtime/github-adapter.mts';
 import { serveAgentBusExtension } from '../lib/runtime/agent-bus-extension.mts';
 import { serveMcp } from '../lib/runtime/mcp-server.mts';
@@ -371,7 +371,13 @@ async function main(): Promise<void> {
     }
     const repoPath = typeof flags['repo-path'] === 'string' ? path.resolve(flags['repo-path']) : process.cwd();
     const repo = workspaceRepo(repoPath, typeof flags.repo === 'string' ? flags.repo : null);
-    const envelope = JSON.parse(rawBody) as WebhookDispatchEnvelopeInput;
+    let rawPayload: unknown;
+    try {
+      rawPayload = JSON.parse(rawBody);
+    } catch {
+      throw new WebhookPayloadError('Invalid webhook dispatch payload: body is not valid JSON.');
+    }
+    const envelope = parseWebhookDispatchEnvelope(rawPayload);
     const report = executeWebhookDispatches(envelope, runtime, {
       repo,
       repoPath,
@@ -406,6 +412,11 @@ async function main(): Promise<void> {
 }
 
 main().catch((err: unknown) => {
+  if (err instanceof WebhookPayloadError) {
+    console.error(err.message);
+    process.exitCode = 1;
+    return;
+  }
   console.error(err instanceof Error && err.message === ISOLATION_ERROR ? ISOLATION_ERROR : 'Northstar operation failed. Check inputs and access.');
   process.exitCode = 1;
 });

@@ -39,7 +39,7 @@ Checks also apply to previews and partial setup. They catch structured identitie
 | `northstar_sync` | `sync --file <path> [--base-revision <sha>] [--wiki auto\|off] [--mode full-auto\|wiki-auto\|review] [--project <number\|auto\|none>] [--allow-partial] [--dry-run] [--no-push]` | Check readiness and sync the registry to GitHub. Only full sync with a selected project adds eligible issues to that project. |
 | `northstar_swarm_statement` | `swarm-statement [--execute] [--wiki auto\|off]` | Emit prompts by default. Explicit execution runs a read-only [verified review](#verified-review). |
 | `northstar_webhook_route` | `webhook-route --event <e> --file <p>` | Route incoming GitHub Webhooks through the EIP Content-Based Router |
-| *(CLI)* | `webhook-execute (--file <p> \| --stdin) [--project <num\|auto\|none>] [--dry-run]` | Execute wired `WebhookGitHubAction` handlers (`reconcile-wiki`, `harvest-roadmap`, `sync-project-v2`, `promote-step`) from a routing decision or `northstar-webhook-event` payload |
+| *(CLI)* | `webhook-execute (--file <p> \| --stdin) [--project <num\|auto\|none>] [--dry-run]` | Execute wired `WebhookGitHubAction` handlers (`reconcile-wiki`, `harvest-roadmap`, `sync-project-v2`, `promote-step`) from a routing decision or `northstar-webhook-event` payload. Rejects a malformed payload with `Invalid webhook dispatch payload` |
 | *(SPI Provider)* | `spi-provider` / `spi-register` | Serve `context-provider@1` (`collect`, `spi.ping`) over NDJSON stdio and register provider descriptor in `$HARNESS_SPI_HOME` |
 
 ## Verified review

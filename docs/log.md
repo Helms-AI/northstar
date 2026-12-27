@@ -1,5 +1,9 @@
 # Documentation Log
 
+## 2026-12-27
+
+- `webhook-execute` in the [command reference](reference/mcp-and-cli.md) checks the payload before it runs anything. Malformed JSON or a bad field stops it with an `Invalid webhook dispatch payload` message and exit code 1.
+
 ## 2026-12-26
 
 - The [webhook router](architecture/webhook-router.md) now routes `projects_v2_item` and `sub_issues` events, removes dead action names, validates `ALLOWED_REPOS` slugs, and wires every emitted action (`reconcile-wiki`, `harvest-roadmap`, `sync-project-v2`, `promote-step`) plus `northstar-webhook-event` `repository_dispatch` through `webhook-execute`.
