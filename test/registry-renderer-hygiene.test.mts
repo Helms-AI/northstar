@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { RoadmapCoreFacade } from '../lib/core/facade.mts';
-import { scanPayloadMap, scanTextForLeaks } from '../lib/core/pipeline.mts';
+import { formatHygieneFindingsSummary, scanPayloadMap, scanRegistryForLeaks, scanTextForLeaks } from '../lib/core/pipeline.mts';
 import { parseRegistryMarkdown, parseTrajectoryNorthStars, renderRegistryMarkdown } from '../lib/core/registry-codec.mts';
 import {
   prependLogEntry,
@@ -175,4 +175,60 @@ test('RENDERER_REGISTRY generates Roadmap DAG, Quadrant, Ideas, Issues, Discussi
   assert.equal(scanPayloadMap({ 'Roadmap.md': md }).ok, true);
   assert.ok(scanTextForLeaks('ghp_1234567890abcdefghij123456', 't').some((f) => f.rule === 'github-token'));
   assert.ok(scanTextForLeaks('/Users/alice/code/secret', 't').some((f) => f.rule === 'personal-macos-path'));
+});
+
+test('hygiene diagnostics pinpoint stepId, field, and matched path snippet while redacting secrets', () => {
+  const pathFinding = scanTextForLeaks('See `/Users/alice/projects/widget/config.json` now', 'Roadmap.md');
+  assert.equal(pathFinding[0]?.rule, 'personal-macos-path');
+  assert.equal(pathFinding[0]?.excerpt, '/Users/alice/projects/widget/config.json');
+
+  const secretFinding = scanTextForLeaks('token ghp_1234567890abcdefghij123456', 'Roadmap.md');
+  assert.equal(secretFinding[0]?.rule, 'github-token');
+  assert.equal(secretFinding[0]?.excerpt, 'ghp_12345678...');
+
+  const reg = {
+    schema_version: 1,
+    repo: 'acme/widget',
+    last_run_at: '2026-12-30T00:00:00Z',
+    last_analyzed_sha: 'abc1234',
+    autonomy_mode: 'full-auto' as const,
+    north_stars: [{ id: 'NS-1', title: 'Clean docs', outcome: 'No local paths under /home/builder/work/out' }],
+    steps: [
+      {
+        id: 'rm-007',
+        title: 'Audit paths',
+        summary: 'Found leak in /Users/alice/dev/acme-widget/README.md',
+        north_stars: ['NS-1'],
+        tier: 'critical' as const,
+        status: 'ready' as const,
+        horizon: 'now' as const,
+        exit_criteria: ['No leaks remain', 'Replace C:\\Users\\bob\\notes\\plan.md with repo path'],
+        consensus: {
+          verdict: 'unreviewed' as const,
+          claude: 'Clean up token ghp_1234567890abcdefghij123456 immediately',
+          codex: '',
+          antigravity: '',
+        },
+      },
+    ],
+  };
+
+  const findings = scanRegistryForLeaks(reg, 'Roadmap-Registry.md');
+  assert.ok(findings.some((f) => f.stepId === undefined && f.field === 'north_stars[0].outcome' && f.excerpt === '/home/builder/work/out'));
+  assert.ok(findings.some((f) => f.stepId === 'rm-007' && f.field === 'summary' && f.excerpt === '/Users/alice/dev/acme-widget/README.md'));
+  assert.ok(findings.some((f) => f.stepId === 'rm-007' && f.field === 'exit_criteria[1]' && f.excerpt === 'C:\\Users\\bob\\notes\\plan.md'));
+  assert.ok(findings.some((f) => f.stepId === 'rm-007' && f.field === 'consensus.claude' && f.excerpt === 'ghp_12345678...'));
+
+  const facade = new RoadmapCoreFacade();
+  const validated = facade.validate(reg);
+  assert.equal(validated.ok, false);
+  assert.ok(validated.hygiene.findings.some((f) => f.stepId === 'rm-007' && f.field === 'summary' && f.excerpt === '/Users/alice/dev/acme-widget/README.md'));
+
+  const rendered = facade.renderWikiBundle(reg);
+  assert.equal(rendered.ok, false);
+  assert.equal(rendered.hygiene.findings.filter((f) => f.excerpt === '/Users/alice/dev/acme-widget/README.md').length, 1);
+
+  const summary = formatHygieneFindingsSummary(validated.hygiene.findings);
+  assert.match(summary, /rm-007\.summary/);
+  assert.match(summary, /\/Users\/alice\/dev\/acme-widget\/README\.md/);
 });

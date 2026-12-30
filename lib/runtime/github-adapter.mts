@@ -20,7 +20,7 @@ import {
   type ReconcileIssueInput,
 } from '../core/eip-orchestration.mts';
 import { RoadmapCoreFacade } from '../core/facade.mts';
-import { completionEvidence, hasCompletionInputs, resolveAutonomyPolicy } from '../core/pipeline.mts';
+import { completionEvidence, formatHygieneFindingsSummary, hasCompletionInputs, resolveAutonomyPolicy } from '../core/pipeline.mts';
 import { parseTrajectoryNorthStars, renderRegistryMarkdown } from '../core/registry-codec.mts';
 import {
   CORE_VERSION,
@@ -51,7 +51,18 @@ import { parseIssueEdits, reconcileIssues, type IssueEdit } from './issue-edits.
 import { refreshIssueBody } from '../core/issue-body.mts';
 import { evidenceFor, readReleases, type HarvestedIssue } from './release-evidence.mts';
 import { readIssueFacts } from './issue-facts.mts';
-import { type GitHubProbe, checkRepository, privateWikiPlanLimited, type CheckOptions, type RepositoryFeatures, type RepositoryPreflight } from './github-readiness.mts';
+import {
+  ROADMAP_RULESET_NAME,
+  ROADMAP_RULESET_RULES,
+  checkRepository,
+  privateWikiPlanLimited,
+  probeRoadmapRuleset,
+  type CheckOptions,
+  type GitHubProbe,
+  type RepositoryFeatures,
+  type RepositoryPreflight,
+  type RoadmapRulesetStatus,
+} from './github-readiness.mts';
 import {
   NorthstarSpiClient,
   type AgentInvocationTarget,
@@ -503,6 +514,123 @@ function bootstrapLabels({ repo, dryRun = false }: { readonly repo: string; read
   return { ok: actions.every((a) => a.action !== 'label-error'), actions };
 }
 
+export interface EnableDiscussionsResult {
+  readonly ok: boolean;
+  readonly enabled: boolean;
+  readonly alreadyEnabled?: boolean | undefined;
+  readonly wouldEnable?: boolean | undefined;
+  readonly skipped?: boolean | undefined;
+  readonly warning?: string | undefined;
+  readonly error?: string | undefined;
+}
+
+export type RoadmapRulesetAction = 'created' | 'present' | 'would-create' | 'skipped' | 'warning';
+
+export interface RoadmapRulesetResult {
+  readonly ok: boolean;
+  readonly action: RoadmapRulesetAction;
+  readonly state: RoadmapRulesetStatus['state'] | 'skipped';
+  readonly name: string;
+  readonly ref: string;
+  readonly id: number | null;
+  readonly enforcement: string | null;
+  readonly rules: readonly string[];
+  readonly requiresPullRequest: boolean;
+  readonly warning?: string | undefined;
+  readonly error?: string | undefined;
+}
+
+function sanitizeGitHubError(stderr: string): string {
+  return stderr.trim().slice(0, 220);
+}
+
+function ensureDiscussionsEnabled(repo: DetectedRepoOk, cwd?: string): EnableDiscussionsResult {
+  if (repo.hasDiscussionsEnabled) {
+    return { ok: true, enabled: true, alreadyEnabled: true };
+  }
+  const res = runExec('gh', ['api', '-X', 'PATCH', `repos/${repo.repo}`, '-F', 'has_discussions=true', '--jq', '.has_discussions'], {
+    cwd,
+    allowFail: true,
+  });
+  if (res.ok && res.stdout === 'true') {
+    return { ok: true, enabled: true };
+  }
+  const error = res.ok
+    ? `GitHub API did not confirm Discussions enablement on ${repo.repo}.`
+    : sanitizeGitHubError(res.stderr || `Unable to enable Discussions on ${repo.repo}.`);
+  return {
+    ok: false,
+    enabled: false,
+    warning: `Could not auto-enable GitHub Discussions on ${repo.repo} (requires Administration: write). Enable it in Settings -> General -> Features.`,
+    error,
+  };
+}
+
+function ensureRoadmapBranchProtection(repo: DetectedRepoOk, cwd?: string): RoadmapRulesetResult {
+  const probe: GitHubProbe = (args) => runExec('gh', args, { cwd, allowFail: true });
+  const current = probeRoadmapRuleset(repo, probe);
+  if (current.state === 'protected') {
+    return { ...current, ok: true, action: 'present' };
+  }
+  if (current.state === 'drifted') {
+    return {
+      ...current,
+      ok: false,
+      action: 'warning',
+      warning: current.message ?? `Existing ${ROADMAP_RULESET_NAME} ruleset differs from the expected lightweight rule.`,
+    };
+  }
+  if (current.state === 'unavailable') {
+    return {
+      ...current,
+      ok: false,
+      action: 'warning',
+      warning: current.message ?? `Could not check or create ${ROADMAP_RULESET_NAME} ruleset (requires Administration: write and a supported GitHub plan).`,
+    };
+  }
+  const payload = {
+    name: ROADMAP_RULESET_NAME,
+    target: 'branch',
+    enforcement: 'active',
+    conditions: { ref_name: { include: [DEFAULT_ROADMAP_REF], exclude: [] } },
+    rules: ROADMAP_RULESET_RULES.map((type) => ({ type })),
+  };
+  const createRes = runExec('gh', ['api', '-X', 'POST', `repos/${repo.repo}/rulesets`, '--input', '-'], {
+    cwd,
+    allowFail: true,
+    input: JSON.stringify(payload),
+  });
+  if (!createRes.ok) {
+    const error = sanitizeGitHubError(createRes.stderr || `Unable to create ${ROADMAP_RULESET_NAME} ruleset.`);
+    return {
+      ...current,
+      state: 'unavailable',
+      ok: false,
+      action: 'warning',
+      warning: `Could not create ${ROADMAP_RULESET_NAME} branch ruleset on ${repo.repo} (requires Administration: write and a supported GitHub plan).`,
+      error,
+    };
+  }
+  let createdId: number | null = null;
+  try {
+    const parsed = JSON.parse(createRes.stdout) as { readonly id?: unknown };
+    if (typeof parsed.id === 'number' && Number.isSafeInteger(parsed.id) && parsed.id > 0) createdId = parsed.id;
+  } catch {
+    createdId = null;
+  }
+  return {
+    ok: true,
+    action: 'created',
+    state: 'protected',
+    name: ROADMAP_RULESET_NAME,
+    ref: DEFAULT_ROADMAP_REF,
+    id: createdId,
+    enforcement: 'active',
+    rules: [...ROADMAP_RULESET_RULES],
+    requiresPullRequest: false,
+  };
+}
+
 export interface RuntimeStatusResult {
   readonly preflight?: RepositoryPreflight;
   readonly ok: boolean;
@@ -510,6 +638,7 @@ export interface RuntimeStatusResult {
   readonly defaultAutonomyMode: AutonomyMode;
   readonly environment: EnvironmentDetectionResult;
   readonly repo: DetectedRepo;
+  readonly ruleset?: RoadmapRulesetStatus | undefined;
   readonly storage?: unknown;
   readonly wiki?: {
     readonly initialized: boolean;
@@ -616,15 +745,19 @@ export class NorthstarRuntimeFacade {
   async validateWithDlp(registry: RoadmapRegistry | RoadmapRegistryInput): Promise<RuntimeValidateResult> {
     const key = workspaceRepo();
     requireIsolation(typeof registry.repo === 'string');
-    checkPayload(key, registry);
+    checkPayload(key, registry, { deferLocalPathHygiene: true });
     const coreRes = this.core.validate(registry);
     const dlpRes = await this.spi.dlp.scanPayloadMapAsync({
       'Roadmap-Registry.md': renderRegistryMarkdown(registry),
     });
+    const hygiene: PayloadScanResult =
+      dlpRes.provider === 'builtin-regex-fallback'
+        ? { ...coreRes.hygiene, provider: dlpRes.provider }
+        : dlpRes;
     return {
-      ok: coreRes.validation.ok && dlpRes.ok,
+      ok: coreRes.validation.ok && coreRes.hygiene.ok && dlpRes.ok,
       validation: coreRes.validation,
-      hygiene: dlpRes,
+      hygiene,
       analysis: coreRes.analysis,
     };
   }
@@ -655,6 +788,7 @@ export class NorthstarRuntimeFacade {
     }
     const loaded = this.storage.probeStatus(repo, { wikiMode: options.wikiMode ?? 'auto' });
     const preflight = preflightFor(repo, options, loaded);
+    const ruleset = probeRoadmapRuleset(repo, (args) => runExec('gh', args, { cwd: repoPath, allowFail: true }));
     let scorecard: unknown[] = [];
     let counts: unknown = null;
     if (loaded.registry) {
@@ -669,6 +803,7 @@ export class NorthstarRuntimeFacade {
       defaultAutonomyMode: DEFAULT_AUTONOMY_MODE,
       environment,
       repo,
+      ruleset,
       storage: loaded.storage,
       wiki: {
         initialized: loaded.storage.wikiState === 'ready',
@@ -878,6 +1013,8 @@ export class NorthstarRuntimeFacade {
     readonly nonGoals?: readonly string[] | undefined;
     readonly wikiMode?: WikiProjectionMode | undefined;
     readonly enableWiki?: boolean | undefined;
+    readonly enableDiscussions?: boolean | undefined;
+    readonly protectRoadmapBranch?: boolean | undefined;
     readonly openWiki?: boolean | undefined;
     readonly dryRun?: boolean | undefined;
     readonly push?: boolean | undefined;
@@ -894,13 +1031,15 @@ export class NorthstarRuntimeFacade {
     const dryRun = Boolean(options.dryRun);
     const shouldPush = !dryRun && options.push !== false && options.pushWiki !== false;
     const wikiMode = resolveWikiMode(info, options.wikiMode);
+    const enableDiscussionsRequested = options.enableDiscussions !== false;
+    const protectRoadmapBranchRequested = options.protectRoadmapBranch !== false;
 
     if (options.wikiMode === 'off' && options.enableWiki) {
       return { ok: false as const, repo: info.repo, error: 'Cannot combine --wiki off with --enable-wiki' };
     }
 
     const wikiCheck = info.hasWikiEnabled && wikiMode !== 'off' ? this.storage.probeStatus(info, { wikiMode }) : undefined;
-    const preflight = preflightFor(info, options, wikiCheck);
+    const preflight = preflightFor(info, { ...options, enableDiscussions: enableDiscussionsRequested }, wikiCheck);
     const blocked = setupRequired(info.repo, preflight, shouldPush);
     if (blocked) return blocked;
     const bootstrapRes = this.storage.bootstrap(info, {
@@ -946,6 +1085,51 @@ export class NorthstarRuntimeFacade {
     }
 
     const labelsResult = bootstrapLabels({ repo: info.repo, dryRun: dryRun || !shouldPush });
+    const warnings: string[] = [];
+
+    let enableDiscussionsResult: EnableDiscussionsResult;
+    if (!enableDiscussionsRequested) {
+      enableDiscussionsResult = info.hasDiscussionsEnabled
+        ? { ok: true, enabled: true, alreadyEnabled: true, skipped: true }
+        : { ok: true, enabled: false, skipped: true };
+    } else if (info.hasDiscussionsEnabled) {
+      enableDiscussionsResult = { ok: true, enabled: true, alreadyEnabled: true };
+    } else if (dryRun || !shouldPush) {
+      enableDiscussionsResult = { ok: true, enabled: false, wouldEnable: true };
+    } else {
+      enableDiscussionsResult = ensureDiscussionsEnabled(info, repoPath);
+      if (enableDiscussionsResult.warning) warnings.push(enableDiscussionsResult.warning);
+    }
+
+    let rulesetResult: RoadmapRulesetResult;
+    if (!protectRoadmapBranchRequested) {
+      rulesetResult = {
+        ok: true,
+        action: 'skipped',
+        state: 'skipped',
+        name: ROADMAP_RULESET_NAME,
+        ref: DEFAULT_ROADMAP_REF,
+        id: null,
+        enforcement: null,
+        rules: [],
+        requiresPullRequest: false,
+      };
+    } else if (dryRun || !shouldPush) {
+      const probed = probeRoadmapRuleset(info, (args) => runExec('gh', args, { cwd: repoPath, allowFail: true }));
+      if (probed.state === 'protected') {
+        rulesetResult = { ...probed, ok: true, action: 'present' };
+      } else if (probed.state === 'missing') {
+        rulesetResult = { ...probed, ok: true, action: 'would-create' };
+      } else {
+        const warning = probed.message ?? `Could not inspect ${ROADMAP_RULESET_NAME} branch ruleset.`;
+        warnings.push(warning);
+        rulesetResult = { ...probed, ok: false, action: 'warning', warning };
+      }
+    } else {
+      rulesetResult = ensureRoadmapBranchProtection(info, repoPath);
+      if (rulesetResult.warning) warnings.push(rulesetResult.warning);
+    }
+
     const browserOpened =
       options.openWiki && !dryRun && bootstrapRes.storage.nextAction === 'create-first-page'
         ? openWikiInBrowser(info.repo)
@@ -958,12 +1142,15 @@ export class NorthstarRuntimeFacade {
       labels: labelsResult,
       storage: bootstrapRes.storage,
       enableWiki: bootstrapRes.enableWikiResult,
+      enableDiscussions: enableDiscussionsResult,
+      ruleset: rulesetResult,
+      warnings,
       browserOpened,
       wikiInitialized: bootstrapRes.storage.wikiState === 'ready',
       files: bootstrapRes.files,
       nextAction: bootstrapRes.storage.nextAction,
       nextStep: bootstrapRes.storage.message,
-      discussionsEnabled: info.hasDiscussionsEnabled,
+      discussionsEnabled: enableDiscussionsResult.enabled,
     };
   }
 
@@ -1032,12 +1219,17 @@ export class NorthstarRuntimeFacade {
     if (!info.ok) return info;
     try {
       requireIsolation(typeof options.registry.repo === 'string' && repositoryKey(options.registry.repo) === repositoryKey(info.repo));
-      const { repoPath: _path, ...payload } = options;
+      const { repoPath: _path, registry: registryPayload, ...payload } = options;
       checkPayload(info.repo, payload);
+      checkPayload(info.repo, registryPayload, { deferLocalPathHygiene: true });
     } catch { return { ok: false as const, error: ISOLATION_ERROR }; }
     const val = this.core.validate(options.registry);
     if (!val.ok) {
-      return { ...val, ok: false as const, error: 'Registry failed validation or hygiene check; aborting sync' };
+      const hygieneSummary = formatHygieneFindingsSummary(val.hygiene.findings);
+      const error = hygieneSummary
+        ? `Registry failed hygiene check: ${hygieneSummary}`
+        : 'Registry failed validation or hygiene check; aborting sync';
+      return { ...val, ok: false as const, error };
     }
 
     const wikiMode = resolveWikiMode(info, options.wikiMode);
@@ -1236,12 +1428,15 @@ export class NorthstarRuntimeFacade {
       notes: options.notes,
     });
     if (!initialRendered.ok) {
+      const hygieneSummary = formatHygieneFindingsSummary(initialRendered.hygiene.findings);
       return {
         ok: false as const,
         repo: info.repo,
         validation: initialRendered.validation,
         hygiene: initialRendered.hygiene,
-        error: 'Rendered bundle failed validation or secret hygiene check',
+        error: hygieneSummary
+          ? `Rendered bundle failed secret/path hygiene check: ${hygieneSummary}`
+          : 'Rendered bundle failed validation or secret hygiene check',
       };
     }
 

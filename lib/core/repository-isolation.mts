@@ -16,7 +16,14 @@ export function repositoryRoom(repo: string): string {
   return 'roadmap-' + key.replace('/', '_');
 }
 
-function checkText(key: string, input: string): void {
+export interface CheckPayloadOptions {
+  /** Allow callers that immediately enforce detailed path hygiene (e.g. registry validate/sync) to report exact stepId/field/snippet while still blocking foreign repos, file://, and encoded separators. */
+  readonly deferLocalPathHygiene?: boolean | undefined;
+}
+
+const DEFERRED_LOCAL_PATH_RE = /(?:^|[\s("'\x60])(?:\/Users\/[A-Za-z0-9._-]+\/|\/home\/[A-Za-z0-9._-]+\/|[A-Za-z]:\\Users\\[A-Za-z0-9._-]+\\)/g;
+
+function checkText(key: string, input: string, options: CheckPayloadOptions = {}): void {
   // Resolve escaped link separators, including links inside JSON and redirect parameters.
   let text = input.normalize('NFKC').replaceAll('\\/', '/').replace(/&#(?:47|x2f);/gi, '/');
   for (let i = 0; i < 4; i++) {
@@ -24,7 +31,12 @@ function checkText(key: string, input: string): void {
     if (decoded === text) break;
     text = decoded;
   }
-  requireIsolation(!/(?:file:\/\/|(?:^|[\s("'\x60])(?:\/Users\/|\/home\/|[a-z]:[\\/]Users[\\/])|%2f|%25)/i.test(text));
+  const hasForbiddenProtocolOrEncoding = /(?:file:\/\/|%2f|%25)/i.test(text);
+  requireIsolation(!hasForbiddenProtocolOrEncoding);
+  const pathCheckText = options.deferLocalPathHygiene
+    ? text.replace(DEFERRED_LOCAL_PATH_RE, (match) => match[0] === '/' || /^[A-Za-z]:/.test(match) ? ' ' : match[0]!)
+    : text;
+  requireIsolation(!/(?:^|[\s("'\x60])(?:\/Users\/|\/home\/|[a-z]:[\\/]Users[\\/])/i.test(pathCheckText));
   const references = [
     /\b(?:(?<![\w.-])github\.com[/:]+|api\.github\.com\/repos\/|raw\.githubusercontent\.com\/|codeload\.github\.com\/)([\w-]+\/[\w.-]+)/gi,
     /(?:^|[\s("'\x60])([\w-]+\/[\w.-]+)(?=[#@](?:\d+|[a-f0-9]{7,}))/gi,
@@ -42,14 +54,14 @@ function checkText(key: string, input: string): void {
   requireIsolation(!/(?:github\.com|githubusercontent\.com)[^\s)]*\/\.\.(?:\/|$)/i.test(text));
 }
 
-export function checkPayload(repo: string, payload: unknown): void {
+export function checkPayload(repo: string, payload: unknown, options: CheckPayloadOptions = {}): void {
   const key = repositoryKey(repo);
   function visit(value: unknown): void {
-    if (typeof value === 'string') checkText(key, value);
+    if (typeof value === 'string') checkText(key, value, options);
     else if (Array.isArray(value)) value.forEach(visit);
     else if (value && typeof value === 'object') {
       for (const [field, child] of Object.entries(value)) {
-        checkText(key, field);
+        checkText(key, field, options);
         if (/^(?:repo|repository|full_name|nameWithOwner|sourceRepo|targetRepo)$/i.test(field) && typeof child === 'string') {
           requireIsolation(repositoryKey(child) === key);
         }

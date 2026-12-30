@@ -1,5 +1,21 @@
 // Read-only GitHub adapter. Discovery must never grant access or turn a failed read into an empty project list.
-import type { WikiProbeState } from '../core/types.mts';
+import { DEFAULT_ROADMAP_REF, type WikiProbeState } from '../core/types.mts';
+
+export const ROADMAP_RULESET_NAME = 'northstar-roadmap-protection' as const;
+export const ROADMAP_RULESET_RULES = ['deletion', 'non_fast_forward'] as const;
+
+export type RoadmapRulesetState = 'protected' | 'missing' | 'drifted' | 'unavailable';
+
+export interface RoadmapRulesetStatus {
+  readonly state: RoadmapRulesetState;
+  readonly name: string;
+  readonly ref: string;
+  readonly id: number | null;
+  readonly enforcement: string | null;
+  readonly rules: readonly string[];
+  readonly requiresPullRequest: boolean;
+  readonly message: string | null;
+}
 export interface RepositoryFeatures {
   readonly repo: string;
   readonly owner: string;
@@ -63,6 +79,7 @@ export interface CheckOptions {
   readonly projectNumber?: string | null | undefined;
   readonly wikiMode?: 'auto' | 'off' | undefined;
   readonly enableWiki?: boolean | undefined;
+  readonly enableDiscussions?: boolean | undefined;
   readonly useDiscussions?: boolean | undefined;
   readonly allowPartial?: boolean | undefined;
   readonly requireIssues?: boolean | undefined;
@@ -166,7 +183,9 @@ export function checkRepository(repo: RepositoryFeatures, options: CheckOptions,
     if (options.pendingImport) add('wiki', 'Reconcile the pending Wiki trajectory edit and harvest the new revision before planning', true);
     if (options.conflicts) add('wiki', 'Resolve conflicting trajectory changes before planning', true);
   }
-  if (!repo.hasDiscussionsEnabled && options.useDiscussions !== false) add('discussions', 'Enable Discussions for deferred ideas and review questions');
+  if (!repo.hasDiscussionsEnabled && options.useDiscussions !== false && !options.enableDiscussions) {
+    add('discussions', 'Enable Discussions for deferred ideas and review questions');
+  }
 
   const projects = discoverProjects(repo, probe);
   const selector = options.projectNumber;
@@ -201,4 +220,107 @@ export function checkRepository(repo: RepositoryFeatures, options: CheckOptions,
   const prompt = ready ? null : 'May I complete the following GitHub setup for ' + repo.repo + '?\n' +
     findings.map((item) => '- ' + item.action).join('\n');
   return { ready, canProceed, findings, prompt, projects, selectedBoard, selectedProject: selectedBoard?.number ?? null };
+}
+
+function summarizeRulesetError(stderr: string): string {
+  const clean = stderr.trim().slice(0, 220);
+  if (/Upgrade to GitHub Pro|plan|public to enable/i.test(clean)) {
+    return 'Repository rulesets are unavailable on the current GitHub plan or require a public repository.';
+  }
+  if (/403|404|not accessible|permission|Administration/i.test(clean)) {
+    return 'Unable to read repository rulesets (requires Administration permission or a supported GitHub plan).';
+  }
+  return clean ? `Unable to inspect repository rulesets: ${clean}` : 'Unable to inspect repository rulesets.';
+}
+
+/** Read-only probe of the lightweight northstar-roadmap-protection branch ruleset. */
+export function probeRoadmapRuleset(repo: Pick<RepositoryFeatures, 'repo'>, probe: GitHubProbe): RoadmapRulesetStatus {
+  const base: Omit<RoadmapRulesetStatus, 'state' | 'message'> = {
+    name: ROADMAP_RULESET_NAME,
+    ref: DEFAULT_ROADMAP_REF,
+    id: null,
+    enforcement: null,
+    rules: [],
+    requiresPullRequest: false,
+  };
+  const listRes = probe(['api', `repos/${repo.repo}/rulesets?includes_parents=false`]);
+  if (!listRes.ok) {
+    return { ...base, state: 'unavailable', message: summarizeRulesetError(listRes.stderr) };
+  }
+  let entries: unknown;
+  try { entries = JSON.parse(listRes.stdout); } catch {
+    return { ...base, state: 'unavailable', message: 'Malformed rulesets response from GitHub API.' };
+  }
+  if (!Array.isArray(entries)) {
+    return { ...base, state: 'unavailable', message: 'Unexpected rulesets response from GitHub API.' };
+  }
+  const match = entries.find((item): item is { readonly id: number; readonly name: string; readonly target?: string; readonly enforcement?: string } =>
+    typeof item === 'object' && item !== null &&
+    'name' in item && item.name === ROADMAP_RULESET_NAME &&
+    'id' in item && typeof item.id === 'number' && Number.isSafeInteger(item.id) && item.id > 0);
+  if (!match) {
+    return {
+      ...base,
+      state: 'missing',
+      message: `No ${ROADMAP_RULESET_NAME} branch ruleset found for ${DEFAULT_ROADMAP_REF}.`,
+    };
+  }
+  const detailRes = probe(['api', `repos/${repo.repo}/rulesets/${match.id}`]);
+  if (!detailRes.ok) {
+    return { ...base, id: match.id, state: 'unavailable', message: summarizeRulesetError(detailRes.stderr) };
+  }
+  let detail: unknown;
+  try { detail = JSON.parse(detailRes.stdout); } catch {
+    return { ...base, id: match.id, state: 'unavailable', message: 'Malformed ruleset detail response from GitHub API.' };
+  }
+  if (!detail || typeof detail !== 'object') {
+    return { ...base, id: match.id, state: 'unavailable', message: 'Unexpected ruleset detail response from GitHub API.' };
+  }
+  const rec = detail as {
+    readonly target?: unknown;
+    readonly enforcement?: unknown;
+    readonly conditions?: { readonly ref_name?: { readonly include?: unknown } };
+    readonly rules?: unknown;
+  };
+  const enforcement = typeof rec.enforcement === 'string' ? rec.enforcement : null;
+  const target = typeof rec.target === 'string' ? rec.target : null;
+  const includes = Array.isArray(rec.conditions?.ref_name?.include)
+    ? rec.conditions.ref_name.include.filter((v): v is string => typeof v === 'string')
+    : [];
+  const rules = Array.isArray(rec.rules)
+    ? rec.rules
+        .map((r) => (r && typeof r === 'object' && 'type' in r && typeof r.type === 'string' ? r.type : null))
+        .filter((v): v is string => v !== null)
+    : [];
+  const requiresPullRequest = rules.includes('pull_request');
+  const missingRules = ROADMAP_RULESET_RULES.filter((required) => !rules.includes(required));
+  const drifts: string[] = [];
+  if (target !== 'branch') drifts.push(`target is "${target ?? 'unknown'}" (expected "branch")`);
+  if (enforcement !== 'active') drifts.push(`enforcement is "${enforcement ?? 'unknown'}" (expected "active")`);
+  if (!includes.includes(DEFAULT_ROADMAP_REF)) drifts.push(`conditions.ref_name.include does not contain ${DEFAULT_ROADMAP_REF}`);
+  if (missingRules.length > 0) drifts.push(`missing required rules: ${missingRules.join(', ')}`);
+  if (requiresPullRequest) drifts.push('requires pull requests, which blocks direct fast-forward pushes');
+
+  if (drifts.length > 0) {
+    return {
+      name: ROADMAP_RULESET_NAME,
+      ref: DEFAULT_ROADMAP_REF,
+      id: match.id,
+      enforcement,
+      rules,
+      requiresPullRequest,
+      state: 'drifted',
+      message: `Ruleset ${ROADMAP_RULESET_NAME} drifted: ${drifts.join('; ')}.`,
+    };
+  }
+  return {
+    name: ROADMAP_RULESET_NAME,
+    ref: DEFAULT_ROADMAP_REF,
+    id: match.id,
+    enforcement,
+    rules,
+    requiresPullRequest: false,
+    state: 'protected',
+    message: null,
+  };
 }

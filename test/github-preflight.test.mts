@@ -29,9 +29,45 @@ case "$1 $2" in
       if [ -f "$FIXTURE/next" ]; then mv "$FIXTURE/next" "$FIXTURE/facts"; fi
       echo '{}' ; exit 0 ;;
     esac ;;
+  "api -X")
+    case "$*" in
+      *PATCH*repos/acme/demo*has_discussions=true*)
+        echo "patch discussions" >> "$FIXTURE/writes"
+        if [ -f "$FIXTURE/discussions-denied" ]; then
+          echo "HTTP 403: Resource not accessible by integration (requires Administration: write)" >&2
+          exit 1
+        fi
+        touch "$FIXTURE/discussions-enabled"
+        echo "true"
+        exit 0 ;;
+      *POST*repos/acme/demo/rulesets*--input*)
+        echo "create ruleset" >> "$FIXTURE/writes"
+        cat >> "$FIXTURE/ruleset-payloads"
+        echo >> "$FIXTURE/ruleset-payloads"
+        if [ -f "$FIXTURE/ruleset-denied" ]; then
+          echo "HTTP 403: Upgrade to GitHub Pro or check Administration: write" >&2
+          exit 1
+        fi
+        echo '{"id":321,"name":"northstar-roadmap-protection","target":"branch","enforcement":"active"}'
+        exit 0 ;;
+    esac ;;
+  "api repos/acme/demo/rulesets?includes_parents=false")
+    if [ -f "$FIXTURE/ruleset-denied" ]; then
+      echo "HTTP 403: Upgrade to GitHub Pro" >&2
+      exit 1
+    fi
+    if [ -f "$FIXTURE/rulesets-list" ]; then cat "$FIXTURE/rulesets-list"; exit 0; fi
+    echo '[]'
+    exit 0 ;;
+  "api repos/acme/demo/rulesets/321")
+    if [ -f "$FIXTURE/ruleset-detail" ]; then cat "$FIXTURE/ruleset-detail"; exit 0; fi
+    echo '{"id":321,"name":"northstar-roadmap-protection","target":"branch","enforcement":"active","conditions":{"ref_name":{"include":["refs/heads/northstar-roadmap"],"exclude":[]}},"rules":[{"type":"deletion"},{"type":"non_fast_forward"}]}'
+    exit 0 ;;
   "api user") echo fixture-user ;;
   "repo view")
-    echo '{"nameWithOwner":"acme/demo","url":"https://github.com/acme/demo","defaultBranchRef":{"name":"main"},"description":"Demo","hasIssuesEnabled":true,"hasProjectsEnabled":true,"hasWikiEnabled":false,"hasDiscussionsEnabled":false,"isPrivate":true,"isArchived":false,"viewerPermission":"ADMIN"}' ;;
+    disc=false
+    if [ -f "$FIXTURE/discussions-enabled" ]; then disc=true; fi
+    printf '{"nameWithOwner":"acme/demo","url":"https://github.com/acme/demo","defaultBranchRef":{"name":"main"},"description":"Demo","hasIssuesEnabled":true,"hasProjectsEnabled":true,"hasWikiEnabled":false,"hasDiscussionsEnabled":%s,"isPrivate":true,"isArchived":false,"viewerPermission":"ADMIN"}\\n' "$disc" ;;
   "api orgs/acme")
     if [ "$SCENARIO" = free ]; then echo '["acme","free"]'; else echo '["acme","team"]'; fi ;;
   "api --include")
@@ -194,7 +230,7 @@ const project = { repo, allowPartial: true, projectNumber: '7', wikiMode: 'off',
 
 test('startup asks how to proceed before init or sync writes when optional surfaces are unavailable', (t) => {
   const f = fixture(t, 'no-scope');
-  const init = f.runtime.initRepository({ repo, repoPath: process.cwd() });
+  const init = f.runtime.initRepository({ repo, repoPath: process.cwd(), enableDiscussions: false, protectRoadmapBranch: false });
   const sync = f.runtime.syncAllSurfaces({ repo, repoPath: process.cwd(), registry: f.registry });
   for (const result of [init, sync]) {
     assert.equal(result.ok, false);
@@ -210,7 +246,7 @@ test('startup asks how to proceed before init or sync writes when optional surfa
 
 test('accepting optional omissions permits branch setup without changing repository settings', (t) => {
   const f = fixture(t, 'no-scope');
-  const result = f.runtime.initRepository({ repo, repoPath: process.cwd(), allowPartial: true });
+  const result = f.runtime.initRepository({ repo, repoPath: process.cwd(), allowPartial: true, enableDiscussions: false, protectRoadmapBranch: false });
   assert.ok(result.ok && 'preflight' in result && result.preflight);
   assert.equal(result.preflight.ready, false);
   assert.equal(result.preflight.canProceed, true);
@@ -335,7 +371,7 @@ fi
 test('private Free setup skips Wiki enablement and browser prompts across branch operations', (t) => {
   const f = fixture(t, 'free');
   const options = { repo, repoPath: process.cwd(), projectNumber: '7', allowPartial: true };
-  const init = f.runtime.initRepository({ ...options, enableWiki: true, openWiki: true });
+  const init = f.runtime.initRepository({ ...options, enableWiki: true, openWiki: true, enableDiscussions: false, protectRoadmapBranch: false });
   assert.ok(init.ok && 'storage' in init && init.storage);
   assert.equal(init.storage.wikiState, 'skipped');
   assert.equal(init.storage.nextAction, null);
@@ -386,7 +422,7 @@ test('two-round MCP review is read-only, bound to evidence, and usable only on t
   const f = fixture(t, 'free');
   git(process.cwd(), 'commit', '--allow-empty', '-qm', 'Initial');
   fs.writeFileSync('README.md', 'Reference to https://github.com/other/demo');
-  const init = f.runtime.initRepository(project);
+  const init = f.runtime.initRepository({ ...project, enableDiscussions: false, protectRoadmapBranch: false });
   assert.ok(init.ok && 'storage' in init && init.storage);
   const before = f.writes();
   const request = { repo, repoPath: process.cwd(), wikiMode: 'off', peerMode: 'hybrid', autonomyMode: 'full-auto' } as const;
@@ -1047,4 +1083,132 @@ test('command-line exit criteria update keeps northstar:criteria markers and sur
   const rev2 = git(f.remote, 'rev-parse', DEFAULT_ROADMAP_REF);
   assert.ok(f.runtime.syncAllSurfaces({ ...options, baseRevision: rev2 }).ok);
   assert.equal(f.writes().filter(line => line === 'issue edit').length, 1);
+});
+
+test('init auto-enables Discussions and creates lightweight northstar-roadmap ruleset by default', (t) => {
+  const f = fixture(t, 'free');
+  const dry = f.runtime.initRepository({ repo, repoPath: process.cwd(), projectNumber: 'none', dryRun: true });
+  assert.equal(dry.ok, true);
+  assert.ok('enableDiscussions' in dry && dry.enableDiscussions?.wouldEnable === true);
+  assert.ok('ruleset' in dry && dry.ruleset?.action === 'would-create');
+  assertNoWrites(f);
+
+  const live = f.runtime.initRepository({ repo, repoPath: process.cwd(), projectNumber: 'none' });
+  assert.equal(live.ok, true);
+  assert.ok('discussionsEnabled' in live && live.discussionsEnabled === true);
+  assert.ok('enableDiscussions' in live && live.enableDiscussions?.enabled === true);
+  assert.ok('ruleset' in live && live.ruleset?.action === 'created' && live.ruleset?.state === 'protected');
+  assert.ok('warnings' in live && live.warnings?.length === 0);
+  const writes = f.writes();
+  assert.ok(writes.includes('patch discussions'));
+  assert.ok(writes.includes('create ruleset'));
+
+  const payload = JSON.parse(fs.readFileSync('ruleset-payloads', 'utf8').trim()) as {
+    name: string;
+    target: string;
+    enforcement: string;
+    conditions: { ref_name: { include: string[]; exclude: string[] } };
+    rules: Array<{ type: string }>;
+  };
+  assert.equal(payload.name, 'northstar-roadmap-protection');
+  assert.equal(payload.target, 'branch');
+  assert.equal(payload.enforcement, 'active');
+  assert.deepEqual(payload.conditions.ref_name.include, [DEFAULT_ROADMAP_REF]);
+  assert.deepEqual(payload.rules.map((r) => r.type), ['deletion', 'non_fast_forward']);
+
+  // Second run is idempotent: no second PATCH or POST.
+  fs.writeFileSync('rulesets-list', JSON.stringify([{ id: 321, name: 'northstar-roadmap-protection', target: 'branch', enforcement: 'active' }]));
+  const second = f.runtime.initRepository({ repo, repoPath: process.cwd(), projectNumber: 'none' });
+  assert.equal(second.ok, true);
+  assert.ok('enableDiscussions' in second && second.enableDiscussions?.alreadyEnabled === true);
+  assert.ok('ruleset' in second && second.ruleset?.action === 'present');
+  assert.equal(f.writes().filter((w) => w === 'patch discussions').length, 1);
+  assert.equal(f.writes().filter((w) => w === 'create ruleset').length, 1);
+
+  const status = f.runtime.status({ repo, repoPath: process.cwd(), projectNumber: 'none' });
+  assert.equal(status.ruleset?.state, 'protected');
+  assert.equal(status.ruleset?.name, 'northstar-roadmap-protection');
+  assert.equal(status.ruleset?.requiresPullRequest, false);
+});
+
+test('init emits non-fatal warnings when Discussions or ruleset permissions are unavailable and respects opt-out', async (t) => {
+  const f = fixture(t, 'free');
+  fs.writeFileSync('discussions-denied', '1');
+  fs.writeFileSync('ruleset-denied', '1');
+  const res = f.runtime.initRepository({ repo, repoPath: process.cwd(), projectNumber: 'none' });
+  assert.equal(res.ok, true);
+  assert.ok('discussionsEnabled' in res && res.discussionsEnabled === false);
+  assert.ok('enableDiscussions' in res && res.enableDiscussions?.warning);
+  assert.ok('ruleset' in res && res.ruleset?.action === 'warning' && res.ruleset?.warning);
+  assert.ok('warnings' in res && (res.warnings?.length ?? 0) === 2);
+
+  const status = f.runtime.status({ repo, repoPath: process.cwd(), projectNumber: 'none' });
+  assert.equal(status.ruleset?.state, 'unavailable');
+
+  // Opting out via MCP skips both mutations.
+  const writesBefore = f.writes().length;
+  const mcpRes = await handleRpc({
+    id: 7,
+    jsonrpc: '2.0',
+    method: 'tools/call',
+    params: {
+      name: 'northstar_init',
+      arguments: {
+        repo,
+        project_number: 'none',
+        allow_partial: true,
+        enable_discussions: false,
+        protect_roadmap_branch: false,
+      },
+    },
+  }, { runtime: f.runtime, defaultCwd: process.cwd(), sessionRepo: repo });
+  assert.ok(mcpRes && 'result' in mcpRes);
+  const parsed = JSON.parse((mcpRes.result as { content: Array<{ text: string }> }).content[0]!.text) as {
+    ok: boolean;
+    enableDiscussions?: { skipped?: boolean };
+    ruleset?: { action?: string };
+  };
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.enableDiscussions?.skipped, true);
+  assert.equal(parsed.ruleset?.action, 'skipped');
+  assert.ok(!f.writes().slice(writesBefore).includes('patch discussions'));
+  assert.ok(!f.writes().slice(writesBefore).includes('create ruleset'));
+
+  // CLI help advertises boolean flags and rejects invalid values.
+  const cliPath = path.resolve(new URL('../scripts/northstar.mts', import.meta.url).pathname);
+  const helpOut = execFileSync(process.execPath, [cliPath, '--help'], { cwd: process.cwd(), encoding: 'utf8' });
+  assert.match(helpOut, /--enable-discussions\|--no-enable-discussions/);
+  assert.match(helpOut, /--protect-roadmap-branch\|--no-protect-roadmap-branch/);
+  assert.throws(
+    () => execFileSync(process.execPath, [cliPath, 'init', '--repo', repo, '--enable-discussions=invalid'], { cwd: process.cwd(), stdio: 'pipe' }),
+    /true\/false|--no-<flag>/,
+  );
+});
+
+test('init warns without overwriting when northstar-roadmap-protection ruleset drifted', (t) => {
+  const f = fixture(t, 'free');
+  fs.writeFileSync('rulesets-list', JSON.stringify([{ id: 321, name: 'northstar-roadmap-protection', target: 'branch', enforcement: 'active' }]));
+  fs.writeFileSync('ruleset-detail', JSON.stringify({
+    id: 321,
+    name: 'northstar-roadmap-protection',
+    target: 'branch',
+    enforcement: 'active',
+    conditions: { ref_name: { include: ['refs/heads/northstar-roadmap'], exclude: [] } },
+    rules: [{ type: 'deletion' }, { type: 'non_fast_forward' }, { type: 'pull_request' }],
+  }));
+  const res = f.runtime.initRepository({ repo, repoPath: process.cwd(), projectNumber: 'none' });
+  assert.equal(res.ok, true);
+  assert.ok('ruleset' in res && res.ruleset?.state === 'drifted' && res.ruleset?.action === 'warning');
+  assert.ok('warnings' in res && res.warnings?.some((w) => /pull request/i.test(w)));
+  assert.ok(!f.writes().includes('create ruleset'));
+});
+
+test('syncAllSurfaces pinpoints stepId, field, and matched local path snippet on hygiene failure', (t) => {
+  const f = fixture(t, 'ok');
+  f.registry.steps[0]!.exit_criteria = ['Do not commit /Users/alice/dev/widget/notes.md'];
+  const res = f.runtime.syncAllSurfaces({ ...project, repoPath: process.cwd(), registry: f.registry, dryRun: true });
+  assert.equal(res.ok, false);
+  assert.ok('error' in res && res.error);
+  assert.match(res.error, /rm-001\.exit_criteria\[0\]/);
+  assert.match(res.error, /\/Users\/alice\/dev\/widget\/notes\.md/);
 });

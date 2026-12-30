@@ -1,7 +1,7 @@
 {
   "spiVersion": "0.2",
   "plugin": "northstar",
-  "version": "0.5.7",
+  "version": "0.6.0",
   "provides": [
     {
       "contract": "context-provider@1",

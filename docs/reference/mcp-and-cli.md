@@ -5,9 +5,9 @@ description: Complete reference for Northstar MCP server tools, subscribable res
 status: stable
 tags: [reference, mcp, cli, tools]
 generated:
-  by: process:codex
-  at: "2026-12-26T22:40:00Z"
-stale_after: "2027-06-24T03:32:00Z"
+  by: northstar/0.6.0
+  at: "2026-12-30T20:15:00Z"
+stale_after: "2027-06-28T20:15:00Z"
 ---
 
 # MCP Tools & CLI Reference
@@ -28,15 +28,15 @@ Checks also apply to previews and partial setup. They catch structured identitie
 
 | Tool | CLI Equivalent | Purpose |
 | :--- | :--- | :--- |
-| `northstar_status` | `status [--wiki auto\|off] [--project <number\|auto\|none>]` | Inspect repository access, GitHub features, linked projects, roadmap storage, harnesses and the North Star scorecard without writing. |
-| `northstar_init` | `init [--enable-wiki] [--open-wiki] [--wiki auto\|off] [--trajectory <path>] [--project <number\|auto\|none>] [--allow-partial] [--dry-run] [--no-push]` | Check setup before creating the roadmap branch and standard labels. Import an existing Northstar wiki or publish to an initialized wiki when enabled. |
+| `northstar_status` | `status [--wiki auto\|off] [--project <number\|auto\|none>]` | Inspect repository access, GitHub features, `ruleset` protection state, linked projects, roadmap storage, harnesses and the North Star scorecard without writing. |
+| `northstar_init` | `init [--enable-wiki] [--enable-discussions\|--no-enable-discussions] [--protect-roadmap-branch\|--no-protect-roadmap-branch] [--open-wiki] [--wiki auto\|off] [--trajectory <path>] [--project <number\|auto\|none>] [--allow-partial] [--dry-run] [--no-push]` | Check setup before creating the roadmap branch and standard labels. Enables Discussions and ensures the lightweight `northstar-roadmap-protection` branch ruleset by default with non-fatal warnings when permissions or plan lack access. Import an existing Northstar wiki or publish to an initialized wiki when enabled. |
 | `northstar_reconcile` | `reconcile [--wiki auto\|off] [--dry-run] [--no-push]` | Idempotently reconcile `refs/heads/northstar-roadmap` ↔ GitHub Wiki (imports human `/wiki/Trajectory` edits and projects managed pages preserving `Home.md`) |
 | `northstar_harvest` | `harvest [--limit <n>] [--wiki auto\|off] [--project <number\|auto\|none>]` | Collect preflight findings, roadmap history, commits, pull requests, releases, issues, milestones, discussions and linked projects. |
-| `northstar_validate` | `validate --file <path>` | Execute Chain of Responsibility validation (schema, refs, acyclic DAG, critical path, `dlp-sanitizer@0.1` SPI / built-in hygiene) |
+| `northstar_validate` | `validate --file <path>` | Execute Chain of Responsibility validation (schema, refs, acyclic DAG, critical path, `dlp-sanitizer@0.1` SPI / built-in hygiene with step ID, field name, and matched path snippet) |
 | `northstar_render` | `render --file <path>` | Deterministically compile `Roadmap.md` (Mermaid DAG + Quadrant + Scorecard), `Roadmap-Ideas.md`, `Roadmap-Log.md`, and `_Sidebar.md` |
 | `northstar_merge` | *(MCP)* | EIP `ProposalAggregator` merging tri-agent Round 1/Round 2 proposals & votes while protecting `human_pin` |
 | `northstar_step_upsert` | *(MCP)* | Pin, create or update a step. With `sync: true`, the same preflight checks, `project_number` and `allow_partial` settings apply as on sync. |
-| `northstar_sync` | `sync --file <path> [--base-revision <sha>] [--wiki auto\|off] [--mode full-auto\|wiki-auto\|review] [--project <number\|auto\|none>] [--allow-partial] [--dry-run] [--no-push]` | Check readiness and sync the registry to GitHub. Only full sync with a selected project adds eligible issues to that project. |
+| `northstar_sync` | `sync --file <path> [--base-revision <sha>] [--wiki auto\|off] [--mode full-auto\|wiki-auto\|review] [--project <number\|auto\|none>] [--allow-partial] [--dry-run] [--no-push]` | Check readiness and sync the registry (inline `registry`, `registry_markdown`, or local `registry_path` / `--file`) to GitHub. Only full sync with a selected project adds eligible issues to that project. |
 | `northstar_swarm_statement` | `swarm-statement [--execute] [--wiki auto\|off]` | Emit prompts by default. Explicit execution runs a read-only [verified review](#verified-review). |
 | `northstar_webhook_route` | `webhook-route --event <e> --file <p>` | Route incoming GitHub Webhooks through the EIP Content-Based Router |
 | *(CLI)* | `webhook-execute (--file <p> \| --stdin) [--project <num\|auto\|none>] [--dry-run]` | Execute wired `WebhookGitHubAction` handlers (`reconcile-wiki`, `harvest-roadmap`, `sync-project-v2`, `promote-step`) from a routing decision or `northstar-webhook-event` payload. Rejects a malformed payload with `Invalid webhook dispatch payload` |
@@ -52,13 +52,17 @@ Inspect the [independent reviews](../architecture/tri-agent-swarm.md) and merged
 2. After authorization repeat with `dry_run: false`. Only `project_number`, `allow_partial`, `push` and `dry_run` may accompany the ID. Review mode remains a preview. A new review replaces the previous ID.
 3. If the repository commit, roadmap revision, trajectory or captured evidence changes, repeat the review. A restarted server has no saved review IDs.
 
-For direct live sync of an existing roadmap, pass the full `storageRevision` from harvest as `base_revision` or `--base-revision`. Direct input cannot assert new swarm verdicts. Use `northstar_step_upsert` for explicit human decisions. With `sync: true`, omit `registry` to read the canonical revision. Supply `base_revision` to pin a previous preview.
+For direct live sync of an existing roadmap, pass the full `storageRevision` from harvest as `base_revision` or `--base-revision`. For large registries in MCP, pass a checkout-relative `registry_path` to `northstar_sync` (matching `northstar_validate` and CLI `--file`) instead of embedding the full Markdown or JSON payload inline. Direct input cannot assert new swarm verdicts. Use `northstar_step_upsert` for explicit human decisions. With `sync: true`, omit `registry` to read the canonical revision. Supply `base_revision` to pin a previous preview.
+
+When public path hygiene blocks a local absolute path (such as `/Users/...`, `/home/...`, or `C:\Users\...`) inside a registry during validate, render, or sync, findings report `stepId`, `field`, and the bounded matched path snippet while secrets remain redacted to a 12-character prefix. Foreign repository identities, `file://` URLs, and encoded path separators remain blocked with the opaque repository isolation error.
 
 SessionStart reads local pages or a single owned roadmap commit from the local branch or its origin tracking ref. It never fetches. Harvest omits an optional document in full when it contains out-of-scope references.
 
 ## GitHub preflight
 
-Start with `northstar_status`. Status, initialization, harvest and sync report a `preflight` result covering Issues, Projects, Wiki, Discussions, repository permissions, access to the Projects API and linked open Projects v2.
+Start with `northstar_status`. Status, initialization, harvest and sync report a `preflight` result covering Issues, Projects, Wiki, Discussions, repository permissions, access to the Projects API and linked open Projects v2. Status also reports `ruleset` (`protected`, `missing`, `drifted`, or `unavailable`) for the `northstar-roadmap-protection` branch ruleset targeting `refs/heads/northstar-roadmap`.
+
+By default, `northstar_init` sets `enable_discussions: true` (`--enable-discussions` / `--no-enable-discussions`) and `protect_roadmap_branch: true` (`--protect-roadmap-branch` / `--no-protect-roadmap-branch`). It enables `has_discussions: true` idempotently and creates an active `northstar-roadmap-protection` ruleset with `deletion` and `non_fast_forward` only (no pull-request requirement, so direct fast-forward pushes from `northstar_sync` and `northstar_reconcile` keep working). When the token or plan lacks permission for either step, or when an existing ruleset with that name drifted, initialization records a non-fatal warning in `warnings` and completes branch and label setup. Dry runs never change Discussions or create rulesets.
 
 1. Inspect `preflight.findings`. Distinguish disabled features, missing permissions and unavailable checks. A denied Projects query leaves the project list unknown.
 2. If setup is incomplete, use `preflight.prompt` to ask one question covering **all** gaps. Include the target repository, the effect of each gap and any project choice. Check `storage.wikiState` for an empty wiki and include permission to create its first page if needed. The check never changes settings, grants access or creates a project.
