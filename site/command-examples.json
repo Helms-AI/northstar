@@ -54,7 +54,7 @@
   "northstar_sync": {
     "harnessPrompt": "Preview synchronizing the roadmap in Roadmap-Registry.md to GitHub without publishing any changes.",
     "command": "node scripts/northstar.mts sync --file Roadmap-Registry.md --dry-run",
-    "mcp": "{\"name\":\"northstar_sync\",\"arguments\":{\"registry_markdown\":\"<contents of Roadmap-Registry.md>\",\"dry_run\":true}}"
+    "mcp": "{\"name\":\"northstar_sync\",\"arguments\":{\"registry_path\":\"Roadmap-Registry.md\",\"dry_run\":true}}"
   },
   "northstar_swarm_statement": {
     "harnessPrompt": "Prepare the Antigravity swarm statement and review prompts for this repository.",
@@ -142,8 +142,8 @@
     "command": "node scripts/northstar.mts status --wiki auto --project auto",
     "mcp": "{\"name\":\"northstar_status\",\"arguments\":{\"wiki\":\"auto\",\"project_number\":\"auto\"}}"
   },
-  "init [--enable-wiki] [--open-wiki] [--wiki auto|off] [--trajectory <path>] [--project <number|auto|none>] [--allow-partial] [--dry-run] [--no-push]": {
-    "harnessPrompt": "Preview initializing this repository’s Northstar roadmap and wiki without publishing changes.",
+  "init [--enable-wiki] [--enable-discussions|--no-enable-discussions] [--protect-roadmap-branch|--no-protect-roadmap-branch] [--open-wiki] [--wiki auto|off] [--trajectory <path>] [--project <number|auto|none>] [--allow-partial] [--dry-run] [--no-push]": {
+    "harnessPrompt": "Preview initializing this repository’s Northstar roadmap, Discussions, lightweight branch protection and wiki without publishing changes.",
     "command": "node scripts/northstar.mts init --dry-run",
     "mcp": "{\"name\":\"northstar_init\",\"arguments\":{\"dry_run\":true}}"
   },

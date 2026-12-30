@@ -14,7 +14,7 @@ import {
 } from './eip-orchestration.mts';
 import { AuditWireTap, DomainEventBus } from './event-bus.mts';
 import { RegistryHistoryCaretaker } from './memento.mts';
-import { DeadLetterChannel, scanPayloadMap, validateRegistry } from './pipeline.mts';
+import { DeadLetterChannel, scanPayloadMap, scanRegistryForLeaks, validateRegistry } from './pipeline.mts';
 import { parseRegistryMarkdown, renderRegistryMarkdown } from './registry-codec.mts';
 import {
   prependLogEntry,
@@ -83,7 +83,8 @@ export class RoadmapCoreFacade {
   } {
     const validation = validateRegistry(registry, this.bus);
     const analysis = analyzeGraph(registry);
-    const hygiene = scanPayloadMap({ 'Roadmap-Registry.md': renderRegistryMarkdown(registry) });
+    const findings = scanRegistryForLeaks(registry, 'Roadmap-Registry.md');
+    const hygiene = { ok: findings.length === 0, findings, provider: 'builtin-regex-fallback' };
     return { ok: validation.ok && hygiene.ok, validation, hygiene, analysis };
   }
 
@@ -151,7 +152,18 @@ export class RoadmapCoreFacade {
         notes: options.notes,
       }),
     };
-    const hygiene = scanPayloadMap(files);
+    const registryFindings = scanRegistryForLeaks(registry, 'Roadmap-Registry.md');
+    const seen = new Set(registryFindings.map((f) => `${f.rule}\0${f.excerpt}`));
+    const otherFiles: Record<string, string> = {};
+    for (const [name, content] of Object.entries(files)) {
+      if (name !== 'Roadmap-Registry.md') otherFiles[name] = content;
+    }
+    const otherScan = scanPayloadMap(otherFiles);
+    const combined = [
+      ...registryFindings,
+      ...otherScan.findings.filter((f) => !seen.has(`${f.rule}\0${f.excerpt}`)),
+    ];
+    const hygiene = { ok: combined.length === 0, findings: combined, provider: 'builtin-regex-fallback' };
     return { ok: validation.ok && hygiene.ok, validation, hygiene, analysis, files };
   }
 

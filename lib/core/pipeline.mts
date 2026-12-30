@@ -27,7 +27,13 @@ import {
   type ValidationResult,
 } from './types.mts';
 
-const SECRET_PATTERNS: readonly { readonly name: string; readonly regex: RegExp }[] = [
+interface LeakPattern {
+  readonly name: string;
+  readonly regex: RegExp;
+  readonly isPath?: boolean;
+}
+
+const SECRET_PATTERNS: readonly LeakPattern[] = [
   { name: 'github-token', regex: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g },
   { name: 'github-pat', regex: /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g },
   { name: 'private-key', regex: /-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----/g },
@@ -35,27 +41,120 @@ const SECRET_PATTERNS: readonly { readonly name: string; readonly regex: RegExp 
   { name: 'api-secret-key', regex: /\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}\b/g },
   { name: 'slack-token', regex: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g },
   { name: 'bearer-secret', regex: /Authorization:\s*Bearer\s+[A-Za-z0-9._-]{20,}/gi },
-  { name: 'personal-macos-path', regex: /\/Users\/[A-Za-z0-9._-]+\//g },
-  { name: 'personal-linux-path', regex: /\/home\/[A-Za-z0-9._-]+\//g },
-  { name: 'personal-windows-path', regex: /[A-Za-z]:\\Users\\[A-Za-z0-9._-]+\\/g },
+  { name: 'personal-macos-path', regex: /\/Users\/[A-Za-z0-9._-]+\//g, isPath: true },
+  { name: 'personal-linux-path', regex: /\/home\/[A-Za-z0-9._-]+\//g, isPath: true },
+  { name: 'personal-windows-path', regex: /[A-Za-z]:\\Users\\[A-Za-z0-9._-]+\\/g, isPath: true },
 ];
 
-export function scanTextForLeaks(text: string, source = 'payload'): HygieneFinding[] {
+const MAX_FINDINGS = 25;
+const MAX_PATH_EXCERPT = 80;
+
+function formatLeakExcerpt(pattern: LeakPattern, match: RegExpExecArray, text: string): string {
+  if (!pattern.isPath) return `${match[0].slice(0, 12)}...`;
+  const rest = text.slice(match.index);
+  const token = /^[^\s"'`<>()[\]{},;]+/.exec(rest)?.[0] ?? match[0];
+  return token.length > MAX_PATH_EXCERPT ? `${token.slice(0, MAX_PATH_EXCERPT)}...` : token;
+}
+
+export function scanTextForLeaks(
+  text: string,
+  source = 'payload',
+  context?: { readonly stepId?: string | undefined; readonly field?: string | undefined },
+): HygieneFinding[] {
   if (!text) return [];
   const findings: HygieneFinding[] = [];
-  for (const { name, regex } of SECRET_PATTERNS) {
-    regex.lastIndex = 0;
+  for (const pattern of SECRET_PATTERNS) {
+    pattern.regex.lastIndex = 0;
     let match: RegExpExecArray | null;
-    while ((match = regex.exec(text)) !== null) {
+    while ((match = pattern.regex.exec(text)) !== null) {
       findings.push({
-        rule: name,
+        rule: pattern.name,
         source,
-        excerpt: `${match[0].slice(0, 12)}...`,
+        excerpt: formatLeakExcerpt(pattern, match, text),
+        ...(context?.stepId !== undefined ? { stepId: context.stepId } : {}),
+        ...(context?.field !== undefined ? { field: context.field } : {}),
       });
-      if (findings.length >= 25) return findings;
+      if (findings.length >= MAX_FINDINGS) return findings;
     }
   }
   return findings;
+}
+
+export function scanRegistryForLeaks(
+  registry: RoadmapRegistryInput | null | undefined,
+  source = 'Roadmap-Registry.md',
+): HygieneFinding[] {
+  if (!registry || typeof registry !== 'object') return [];
+  const findings: HygieneFinding[] = [];
+  const pushText = (value: unknown, field: string, stepId?: string): void => {
+    if (findings.length >= MAX_FINDINGS || typeof value !== 'string' || !value) return;
+    const remaining = MAX_FINDINGS - findings.length;
+    findings.push(...scanTextForLeaks(value, source, { stepId, field }).slice(0, remaining));
+  };
+  const pushList = (value: unknown, field: string, stepId?: string): void => {
+    if (!Array.isArray(value)) return;
+    for (let i = 0; i < value.length && findings.length < MAX_FINDINGS; i += 1) {
+      pushText(value[i], `${field}[${i}]`, stepId);
+    }
+  };
+
+  pushText(registry.repo, 'repo');
+  pushText(registry.last_run_at, 'last_run_at');
+  pushText(registry.last_analyzed_sha, 'last_analyzed_sha');
+
+  if (Array.isArray(registry.north_stars)) {
+    for (let i = 0; i < registry.north_stars.length && findings.length < MAX_FINDINGS; i += 1) {
+      const ns = registry.north_stars[i];
+      if (!ns || typeof ns !== 'object') continue;
+      pushText(ns.id, `north_stars[${i}].id`);
+      pushText(ns.title, `north_stars[${i}].title`);
+      pushText(ns.outcome, `north_stars[${i}].outcome`);
+    }
+  }
+
+  if (Array.isArray(registry.steps)) {
+    for (let i = 0; i < registry.steps.length && findings.length < MAX_FINDINGS; i += 1) {
+      const step = registry.steps[i];
+      if (!step || typeof step !== 'object') continue;
+      const stepId = typeof step.id === 'string' && step.id.trim() ? step.id.trim() : `steps[${i}]`;
+      pushText(step.id, 'id', stepId);
+      pushText(step.title, 'title', stepId);
+      pushText(step.summary, 'summary', stepId);
+      pushText(step.rationale, 'rationale', stepId);
+      pushText(step.risk_note, 'risk_note', stepId);
+      pushText(step.revisit_trigger, 'revisit_trigger', stepId);
+      pushText(step.superseded_by, 'superseded_by', stepId);
+      pushText(step.updated_at, 'updated_at', stepId);
+      pushList(step.north_stars, 'north_stars', stepId);
+      pushList(step.tags, 'tags', stepId);
+      pushList(step.depends_on, 'depends_on', stepId);
+      pushList(step.synergizes_with, 'synergizes_with', stepId);
+      pushList(step.exit_criteria, 'exit_criteria', stepId);
+      pushList(step.shipped_evidence, 'shipped_evidence', stepId);
+      if (step.github && typeof step.github === 'object') {
+        pushText(step.github.milestone, 'github.milestone', stepId);
+        pushText(step.github.project_item_id, 'github.project_item_id', stepId);
+      }
+      if (step.consensus && typeof step.consensus === 'object') {
+        pushText(step.consensus.claude, 'consensus.claude', stepId);
+        pushText(step.consensus.codex, 'consensus.codex', stepId);
+        pushText(step.consensus.antigravity, 'consensus.antigravity', stepId);
+      }
+    }
+  }
+  return findings;
+}
+
+export function formatHygieneFindingsSummary(findings: readonly HygieneFinding[]): string {
+  return findings
+    .slice(0, 5)
+    .map((f) => {
+      const loc = f.stepId && f.field
+        ? `${f.stepId}.${f.field}`
+        : f.field ?? f.stepId ?? f.source;
+      return `${loc} (${f.rule}: "${f.excerpt}")`;
+    })
+    .join('; ');
 }
 
 export function scanPayloadMap(filesMap: Readonly<Record<string, string>>): PayloadScanResult {

@@ -5,9 +5,9 @@ description: Single-authority canonical storage on refs/heads/northstar-roadmap 
 status: stable
 tags: [architecture, github-wiki, trajectory, roadmap, storage]
 generated:
-  by: northstar/0.5.4
-  at: "2026-12-13T06:26:00Z"
-stale_after: "2027-06-11T06:26:00Z"
+  by: northstar/0.6.0
+  at: "2026-12-30T20:15:00Z"
+stale_after: "2027-06-28T20:15:00Z"
 ---
 
 # Universal GitHub Wiki & Storage Contract
@@ -26,6 +26,7 @@ The roadmap branch and Wiki use separate caches keyed by the full repository ide
    - Orphan Git branch carrying `.northstar/store.json` (`{ "schema": 1, "repo": "<owner>/<name>" }`) and the 6 flat top-level Markdown files.
    - Created with zero clicks via Git plumbing and create-only compare-and-swap push (`--force-with-lease=refs/heads/northstar-roadmap:`).
    - Never modifies `main`, never triggers OKF 0.2 loose-doc checks, and works identically in headless CI and on private repositories without GitHub Wikis.
+   - `northstar_init` protects `refs/heads/northstar-roadmap` by default with an active `northstar-roadmap-protection` branch ruleset enforcing `deletion` and `non_fast_forward` only (no pull-request rule, keeping direct fast-forward pushes working). Existing drifted rulesets and permission/plan limits emit non-fatal warnings without blocking setup. `northstar_status` reports the current `ruleset` state.
 2. **Reconciled GitHub Wiki Projection (`/wiki/*`):**
    - Every Wiki publication commit embeds a `Northstar-Source: <branch-sha>` Git trailer so 3-way reconciliation survives crashes with zero external state files.
    - Issue and Discussion bodies automatically link to `blob/northstar-roadmap/<Page>.md` until the Wiki projection is confirmed current and conflict-free, then upgrade idempotently to `/wiki/<Page>`.
