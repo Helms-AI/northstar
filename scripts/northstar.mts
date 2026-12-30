@@ -56,14 +56,31 @@ function parseFlags(argv: readonly string[]): { readonly positionals: string[]; 
   return { positionals, flags };
 }
 
-function loadRegistryFile(filePath: string): RoadmapRegistry {
+function parseBooleanFlag(
+  flags: Record<string, string | boolean>,
+  name: string,
+  defaultValue: boolean,
+): boolean | null {
+  const positive = flags[name];
+  const negative = flags[`no-${name}`];
+  if (negative === true || negative === 'true') return false;
+  if (positive === undefined) return defaultValue;
+  if (positive === true || positive === 'true') return true;
+  if (positive === false || positive === 'false') return false;
+  return null;
+}
+
+function loadRegistryFile(
+  filePath: string,
+  options: { readonly deferLocalPathHygiene?: boolean | undefined } = {},
+): RoadmapRegistry {
   const abs = workspacePath(filePath);
   const raw = fs.readFileSync(abs, 'utf8');
-  checkPayload(workspaceRepo(), raw);
+  checkPayload(workspaceRepo(), raw, options);
   if (abs.endsWith('.json')) {
     const parsed = JSON.parse(raw) as RoadmapRegistryInput;
     requireIsolation(typeof parsed?.repo === 'string');
-    checkPayload(workspaceRepo(), parsed);
+    checkPayload(workspaceRepo(), parsed, options);
     return {
       schema_version: parsed.schema_version ?? 1,
       repo: parsed.repo,
@@ -75,7 +92,7 @@ function loadRegistryFile(filePath: string): RoadmapRegistry {
     };
   }
   const registry = parseRegistryMarkdown(raw);
-  checkPayload(workspaceRepo(), registry);
+  checkPayload(workspaceRepo(), registry, options);
   return registry;
 }
 
@@ -88,7 +105,7 @@ Usage:
   northstar spi-provider
   northstar spi-register
   northstar status [--repo <owner/name>] [--repo-path <dir>] [--wiki auto|off] [--project auto|none|<num>]
-  northstar init [--repo <owner/name>] [--repo-path <dir>] [--vision <text>] [--trajectory <Trajectory.md>] [--wiki auto|off] [--project auto|none|<num>] [--allow-partial] [--enable-wiki] [--open-wiki] [--dry-run] [--no-push]
+  northstar init [--repo <owner/name>] [--repo-path <dir>] [--vision <text>] [--trajectory <Trajectory.md>] [--wiki auto|off] [--project auto|none|<num>] [--allow-partial] [--enable-wiki] [--enable-discussions|--no-enable-discussions] [--protect-roadmap-branch|--no-protect-roadmap-branch] [--open-wiki] [--dry-run] [--no-push]
   northstar reconcile [--repo <owner/name>] [--repo-path <dir>] [--wiki auto|off] [--dry-run] [--no-push]
   northstar harvest [--repo <owner/name>] [--repo-path <dir>] [--limit <n>] [--wiki auto|off]
   northstar validate --file <Roadmap-Registry.md|registry.json>
@@ -177,6 +194,13 @@ async function main(): Promise<void> {
       process.exitCode = 1;
       return;
     }
+    const enableDiscussions = parseBooleanFlag(flags, 'enable-discussions', true);
+    const protectRoadmapBranch = parseBooleanFlag(flags, 'protect-roadmap-branch', true);
+    if (enableDiscussions === null || protectRoadmapBranch === null) {
+      console.error('Error: --enable-discussions and --protect-roadmap-branch accept true/false or --no-<flag>');
+      process.exitCode = 1;
+      return;
+    }
     const trajectory =
       typeof flags.trajectory === 'string' ? fs.readFileSync(workspacePath(flags.trajectory), 'utf8') : undefined;
     const result = runtime.initRepository({
@@ -188,6 +212,8 @@ async function main(): Promise<void> {
       trajectory,
       wikiMode,
       enableWiki: Boolean(flags['enable-wiki']),
+      enableDiscussions,
+      protectRoadmapBranch,
       openWiki: Boolean(flags['open-wiki']),
       dryRun: Boolean(flags['dry-run']),
       push: !flags['no-push'],
@@ -233,7 +259,7 @@ async function main(): Promise<void> {
       process.exitCode = 1;
       return;
     }
-    const result = await runtime.validateWithDlp(loadRegistryFile(flags.file));
+    const result = await runtime.validateWithDlp(loadRegistryFile(flags.file, { deferLocalPathHygiene: true }));
     console.log(JSON.stringify(result, null, 2));
     if (!result.ok) process.exitCode = 1;
     return;
@@ -245,7 +271,7 @@ async function main(): Promise<void> {
       process.exitCode = 1;
       return;
     }
-    const rendered = runtime.core.renderWikiBundle(loadRegistryFile(flags.file), { links: 'file' });
+    const rendered = runtime.core.renderWikiBundle(loadRegistryFile(flags.file, { deferLocalPathHygiene: true }), { links: 'file' });
     if (!rendered.ok) {
       console.error(JSON.stringify(rendered, null, 2));
       process.exitCode = 1;
@@ -274,7 +300,7 @@ async function main(): Promise<void> {
       process.exitCode = 1;
       return;
     }
-    const reg = loadRegistryFile(flags.file);
+    const reg = loadRegistryFile(flags.file, { deferLocalPathHygiene: true });
     const trajectory =
       typeof flags.trajectory === 'string' ? fs.readFileSync(workspacePath(flags.trajectory), 'utf8') : undefined;
     const result = runtime.syncAllSurfaces({

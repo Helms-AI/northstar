@@ -1,7 +1,7 @@
 {
   "name": "northstar",
   "displayName": "Northstar",
-  "version": "0.5.7",
+  "version": "0.6.0",
   "headline": "Keep your roadmap up to date",
   "summary": "Northstar brings Claude Code, Codex and Antigravity together to review your project’s direction. Follow the plan in GitHub and see which changes depend on each other.",
   "marketplace": "Helms-AI/marketplace",
@@ -41,7 +41,7 @@
     {
       "kind": "skill",
       "name": "northstar-init",
-      "summary": "Check GitHub features, permissions and linked projects together before setting up the roadmap branch, labels and optional wiki."
+      "summary": "Check GitHub features, permissions, ruleset state and linked projects before setting up the roadmap branch, labels, Discussions, lightweight branch protection and optional wiki."
     },
     {
       "kind": "skill",
@@ -122,6 +122,11 @@
     }
   ],
   "releases": [
+    {
+      "version": "0.6.0",
+      "date": "2026-12-30",
+      "summary": "Auto-enable GitHub Discussions and create the lightweight PR-free northstar-roadmap-protection branch ruleset by default in northstar_init, report ruleset state in northstar_status, add registry_path to MCP northstar_sync, and pinpoint stepId, field, and matched local path snippets in hygiene diagnostics."
+    },
     {
       "version": "0.5.7",
       "date": "2026-12-14",

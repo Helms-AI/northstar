@@ -2,6 +2,19 @@
 
 All notable changes to `northstar` will be documented in this file.
 
+## [0.6.0] - 2026-12-30
+
+### Added
+
+- `northstar_init` (CLI and MCP) now enables GitHub Discussions by default via `enable_discussions` (`--enable-discussions` / `--no-enable-discussions`). It stays idempotent when already enabled and emits a non-fatal warning if the token lacks `Administration: write`.
+- `northstar_init` (CLI and MCP) now creates the lightweight `northstar-roadmap-protection` branch ruleset targeting `refs/heads/northstar-roadmap` by default via `protect_roadmap_branch` (`--protect-roadmap-branch` / `--no-protect-roadmap-branch`). The ruleset enforces `deletion` and `non_fast_forward` only (no pull-request requirement, so direct fast-forward pushes keep working) and emits non-fatal warnings when permissions or plan lack ruleset access or when an existing ruleset drifted.
+- `northstar_status` now reports `ruleset` state (`protected`, `missing`, `drifted`, or `unavailable`) for `northstar-roadmap-protection`.
+- MCP `northstar_sync` now accepts `registry_path` with full parity to `northstar_validate` and CLI `sync --file`.
+
+### Fixed
+
+- Public path hygiene diagnostics now pinpoint the exact `stepId`, `field`, and bounded matched local path snippet for local absolute paths inside registries during validate, render, and sync, while keeping secrets redacted and keeping foreign repository identities opaque.
+
 ## 0.5.7 (2026-12-14)
 
 - Install commands use the `helms-ai` marketplace name. The marketplace catalog was renamed from `ryanhelms`.

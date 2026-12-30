@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkRepository, privateWikiPlanLimited, type RepositoryFeatures, type LinkedProject, type ProbeResult, type GitHubProbe } from '../lib/runtime/github-readiness.mts';
+import {
+  ROADMAP_RULESET_NAME,
+  checkRepository,
+  privateWikiPlanLimited,
+  probeRoadmapRuleset,
+  type GitHubProbe,
+  type LinkedProject,
+  type ProbeResult,
+  type RepositoryFeatures,
+} from '../lib/runtime/github-readiness.mts';
 
 const repo: RepositoryFeatures = {
   repo: 'acme/demo', owner: 'acme', name: 'demo', defaultBranch: 'main',
@@ -75,4 +84,66 @@ test('only a confirmed Free plan belonging to the private repository owner skips
     assert.equal(result.prompt, null);
     assert.equal(checkRepository({ ...target, wikiPlanLimited: false }, { wikiState: 'uninitialized' }, single).ready, false);
   }
+});
+
+test('enableDiscussions suppresses the missing discussions preflight finding while opt-out keeps it', () => {
+  const withoutDiscussions = { ...repo, hasDiscussionsEnabled: false };
+  assert.deepEqual(
+    checkRepository(withoutDiscussions, { enableDiscussions: true }, single).findings.map((f) => f.feature),
+    [],
+  );
+  assert.deepEqual(
+    checkRepository(withoutDiscussions, { enableDiscussions: false }, single).findings.map((f) => f.feature),
+    ['discussions'],
+  );
+});
+
+test('probeRoadmapRuleset reports protected, missing, drifted, and unavailable states', () => {
+  const missing = probeRoadmapRuleset(repo, (args) =>
+    args[1] === 'repos/acme/demo/rulesets?includes_parents=false' ? { ...ok, stdout: '[]' } : unavailable);
+  assert.equal(missing.state, 'missing');
+  assert.equal(missing.name, ROADMAP_RULESET_NAME);
+
+  const denied = probeRoadmapRuleset(repo, () => ({ ok: false, stdout: '', stderr: 'HTTP 403: Upgrade to GitHub Pro' }));
+  assert.equal(denied.state, 'unavailable');
+  assert.match(denied.message ?? '', /Pro|permission|ruleset/i);
+
+  const detail = (overrides: Record<string, unknown> = {}) => JSON.stringify({
+    id: 99,
+    name: ROADMAP_RULESET_NAME,
+    target: 'branch',
+    enforcement: 'active',
+    conditions: { ref_name: { include: ['refs/heads/northstar-roadmap'], exclude: [] } },
+    rules: [{ type: 'deletion' }, { type: 'non_fast_forward' }],
+    ...overrides,
+  });
+  const list = JSON.stringify([{ id: 99, name: ROADMAP_RULESET_NAME, target: 'branch', enforcement: 'active' }]);
+
+  const protectedStatus = probeRoadmapRuleset(repo, (args) => ({
+    ...ok,
+    stdout: args[1] === 'repos/acme/demo/rulesets?includes_parents=false' ? list : detail(),
+  }));
+  assert.equal(protectedStatus.state, 'protected');
+  assert.equal(protectedStatus.id, 99);
+  assert.equal(protectedStatus.requiresPullRequest, false);
+  assert.deepEqual(protectedStatus.rules, ['deletion', 'non_fast_forward']);
+
+  const withPrRule = probeRoadmapRuleset(repo, (args) => ({
+    ...ok,
+    stdout: args[1] === 'repos/acme/demo/rulesets?includes_parents=false'
+      ? list
+      : detail({ rules: [{ type: 'deletion' }, { type: 'non_fast_forward' }, { type: 'pull_request' }] }),
+  }));
+  assert.equal(withPrRule.state, 'drifted');
+  assert.equal(withPrRule.requiresPullRequest, true);
+  assert.match(withPrRule.message ?? '', /pull request/i);
+
+  const disabled = probeRoadmapRuleset(repo, (args) => ({
+    ...ok,
+    stdout: args[1] === 'repos/acme/demo/rulesets?includes_parents=false'
+      ? list
+      : detail({ enforcement: 'disabled' }),
+  }));
+  assert.equal(disabled.state, 'drifted');
+  assert.match(disabled.message ?? '', /disabled/i);
 });

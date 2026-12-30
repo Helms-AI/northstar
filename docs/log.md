@@ -1,5 +1,11 @@
 # Documentation Log
 
+## 2026-12-30
+
+- Version 0.6.0 enables GitHub Discussions (`enable_discussions`, default `true`) and creates the lightweight PR-free `northstar-roadmap-protection` branch ruleset (`protect_roadmap_branch`, default `true`, rules `deletion` and `non_fast_forward`) by default in `northstar_init` (CLI and MCP), with non-fatal warnings on permission or plan limits.
+- `northstar_status` now reports `ruleset` state (`protected`, `missing`, `drifted`, or `unavailable`), updated in [MCP Tools & CLI Reference](reference/mcp-and-cli.md) and [Wiki & Storage Contract](architecture/wiki-contract.md).
+- Added `registry_path` to MCP `northstar_sync` for parity with `northstar_validate` and CLI `--file`, and pinpointed `stepId`, `field`, and matched local path snippets in registry hygiene diagnostics while keeping secrets redacted and foreign repository checks opaque.
+
 ## 2026-12-27
 
 - `webhook-execute` in the [command reference](reference/mcp-and-cli.md) checks the payload before it runs anything. Malformed JSON or a bad field stops it with an `Invalid webhook dispatch payload` message and exit code 1.

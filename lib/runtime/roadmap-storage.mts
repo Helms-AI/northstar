@@ -9,7 +9,7 @@ import { checkPayload, repositoryKey, requireIsolation } from '../core/repositor
 import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import type { DomainEventBus } from '../core/event-bus.mts';
-import { validateRegistry } from '../core/pipeline.mts';
+import { formatHygieneFindingsSummary, validateRegistry } from '../core/pipeline.mts';
 import { parseRegistryMarkdown, parseTrajectoryNorthStars } from '../core/registry-codec.mts';
 import { renderTrajectoryTemplate } from '../core/renderers.mts';
 import { SpiDlpSanitizerPipeline } from './spi-port.mts';
@@ -86,7 +86,10 @@ export interface CanonicalLoadResult {
 }
 
 function scanFailureMessage(scan: PayloadScanResult, findingMessage: string): string {
-  if (!scan.failClosed) return `${findingMessage} (${scan.findings.map((f) => f.rule).join(', ')})`;
+  if (!scan.failClosed) {
+    const detail = formatHygieneFindingsSummary(scan.findings) || scan.findings.map((f) => f.rule).join(', ');
+    return `${findingMessage} (${detail})`;
+  }
   // A provider failure can carry raw stderr or payload excerpts. Only disclose a valid harness-spi ID.
   const id = scan.provider;
   const provider = typeof id === 'string' && /^[a-z0-9][a-z0-9._-]{0,63}$/.test(id) && !id.includes('..')

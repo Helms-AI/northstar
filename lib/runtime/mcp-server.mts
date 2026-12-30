@@ -154,14 +154,25 @@ function validateArgs(schema: JsonSchemaObject, args: unknown): asserts args is 
   }
 }
 
-function loadRegistryInput(args: Record<string, unknown>, runtime: NorthstarRuntimeFacade, defaultCwd: string): RoadmapRegistry {
-  const key = workspaceRepo(defaultCwd);
-  const registry = readRegistry(args, runtime, defaultCwd);
-  checkPayload(key, registry);
+function loadRegistryInput(
+  args: Record<string, unknown>,
+  runtime: NorthstarRuntimeFacade,
+  defaultCwd: string,
+  options: { readonly deferLocalPathHygiene?: boolean | undefined } = {},
+): RoadmapRegistry {
+  const baseDir = typeof args.repo_path === 'string' ? path.resolve(args.repo_path) : defaultCwd;
+  const key = workspaceRepo(baseDir);
+  const registry = readRegistry(args, runtime, baseDir, options);
+  checkPayload(key, registry, options);
   return registry;
 }
 
-function readRegistry(args: Record<string, unknown>, runtime: NorthstarRuntimeFacade, defaultCwd: string): RoadmapRegistry {
+function readRegistry(
+  args: Record<string, unknown>,
+  runtime: NorthstarRuntimeFacade,
+  defaultCwd: string,
+  options: { readonly deferLocalPathHygiene?: boolean | undefined } = {},
+): RoadmapRegistry {
   if (args.registry && typeof args.registry === 'object') {
     const raw = args.registry as RoadmapRegistryInput;
     requireIsolation(typeof raw.repo === 'string');
@@ -181,11 +192,11 @@ function readRegistry(args: Record<string, unknown>, runtime: NorthstarRuntimeFa
   if (typeof args.registry_path === 'string') {
     const abs = workspacePath(args.registry_path, defaultCwd);
     const raw = fs.readFileSync(abs, 'utf8');
-    checkPayload(workspaceRepo(), raw);
+    checkPayload(workspaceRepo(defaultCwd), raw, options);
     if (abs.endsWith('.json')) {
       const parsed = JSON.parse(raw) as RoadmapRegistryInput;
-      checkPayload(workspaceRepo(), parsed);
-      return loadRegistryInput({ registry: parsed }, runtime, defaultCwd);
+      checkPayload(workspaceRepo(defaultCwd), parsed, options);
+      return loadRegistryInput({ registry: parsed, repo_path: defaultCwd }, runtime, defaultCwd, options);
     }
     return parseRegistryMarkdown(raw);
   }
@@ -291,6 +302,8 @@ function buildToolDefinitions(runtime: NorthstarRuntimeFacade, defaultCwd: strin
           non_goals: { type: 'array', description: 'Optional list of explicit Non-Goal strings.' },
           wiki: { type: 'string', enum: WIKI_PROJECTION_MODES, description: 'Wiki projection mode ("auto" default, or "off").' },
           enable_wiki: { type: 'boolean', description: 'Attempt to enable repository Wiki via GitHub API when disabled (requires Administration: write).' },
+          enable_discussions: { type: 'boolean', description: 'Enable GitHub Discussions via GitHub API when disabled (default true). Emits a non-fatal warning if token lacks Administration: write.' },
+          protect_roadmap_branch: { type: 'boolean', description: 'Ensure an active northstar-roadmap-protection branch ruleset blocking deletion and non-fast-forward pushes without requiring PRs (default true). Emits a non-fatal warning if permissions or plan lack rulesets.' },
           dry_run: { type: 'boolean', description: 'Preview without mutating GitHub or pushing branches/wiki.' },
           push: { type: 'boolean', description: 'Commit and push canonical branch and Wiki projection (default true).' },
           push_wiki: { type: 'boolean', description: 'Deprecated alias for push (default true).' },
@@ -307,6 +320,8 @@ function buildToolDefinitions(runtime: NorthstarRuntimeFacade, defaultCwd: strin
           nonGoals: Array.isArray(a.non_goals) ? (a.non_goals as string[]) : undefined,
           wikiMode: (a.wiki as WikiProjectionMode | undefined) ?? 'auto',
           enableWiki: Boolean(a.enable_wiki),
+          enableDiscussions: a.enable_discussions !== false,
+          protectRoadmapBranch: a.protect_roadmap_branch !== false,
           dryRun: Boolean(a.dry_run),
           push: a.push !== false && a.push_wiki !== false,
         }),
@@ -378,7 +393,7 @@ function buildToolDefinitions(runtime: NorthstarRuntimeFacade, defaultCwd: strin
         },
       },
       handler: async (a) => {
-        const reg = loadRegistryInput(a, runtime, defaultCwd);
+        const reg = loadRegistryInput(a, runtime, defaultCwd, { deferLocalPathHygiene: true });
         return runtime.validateWithDlp(reg);
       },
     },
@@ -404,7 +419,7 @@ function buildToolDefinitions(runtime: NorthstarRuntimeFacade, defaultCwd: strin
         },
       },
       handler: (a) => {
-        const reg = loadRegistryInput(a, runtime, defaultCwd);
+        const reg = loadRegistryInput(a, runtime, defaultCwd, { deferLocalPathHygiene: true });
         return runtime.core.renderWikiBundle(reg, {
           delta: (a.delta as Partial<MergeDelta> | undefined) ?? undefined,
           driftNotes: Array.isArray(a.drift_notes) ? (a.drift_notes as string[]) : undefined,
@@ -509,6 +524,7 @@ function buildToolDefinitions(runtime: NorthstarRuntimeFacade, defaultCwd: strin
           repo: repoProp,
           registry: { type: 'object' },
           registry_markdown: { type: 'string' },
+          registry_path: { type: 'string', description: 'Path to a local Roadmap-Registry.md or registry.json file inside the checkout.' },
           base_revision: { type: 'string', description: 'Expected canonical refs/heads/northstar-roadmap commit SHA for optimistic concurrency.' },
           review_id: { type: 'string', description: 'Verified review from this MCP session. Uses the exact reviewed registry and revision.' },
           wiki: { type: 'string', enum: WIKI_PROJECTION_MODES, description: 'Wiki projection mode ("auto" default, or "off").' },
@@ -558,7 +574,7 @@ function buildToolDefinitions(runtime: NorthstarRuntimeFacade, defaultCwd: strin
               allowPartial: a.allow_partial === true, dryRun: Boolean(a.dry_run), push: a.push !== false,
           });
         }
-        const reg = loadRegistryInput(a, runtime, defaultCwd);
+        const reg = loadRegistryInput(a, runtime, defaultCwd, { deferLocalPathHygiene: true });
         return runtime.syncAllSurfaces({
           repoPath: typeof a.repo_path === 'string' ? path.resolve(a.repo_path) : defaultCwd,
           repo: typeof a.repo === 'string' ? a.repo : reg.repo,
@@ -725,7 +741,13 @@ export async function handleRpc(
   try {
     const { repo_path, registry_path, ...payload } = toolArgs;
     const key = workspaceRepo(typeof repo_path === 'string' ? repo_path : options.defaultCwd, options.sessionRepo);
-    checkPayload(key, payload);
+    if (descriptor.name === 'northstar_validate' || descriptor.name === 'northstar_render' || descriptor.name === 'northstar_sync') {
+      const { registry, registry_markdown, ...rest } = payload;
+      checkPayload(key, rest);
+      checkPayload(key, { registry, registry_markdown }, { deferLocalPathHygiene: true });
+    } else {
+      checkPayload(key, payload);
+    }
     const value = await descriptor.handler(toolArgs);
     return ok({
       content: [{ type: 'text', text: JSON.stringify(value, null, 2) }],

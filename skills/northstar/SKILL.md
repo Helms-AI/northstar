@@ -54,14 +54,14 @@ Recheck status after approved changes. Proceed with live setup or sync only when
 
 Use the `northstar` MCP server or `node scripts/northstar.mts <cmd>` where a CLI equivalent is listed.
 
-- `northstar_status` / `status` — Inspect repo, Wiki/Discussions readiness, discovered harnesses (`harness-discovery@1`), messaging transport (`agent-messaging@1`), invocation targets (`agent-invocation@0.1`), and current North Star scorecard.
-- `northstar_init` / `init` — Set up the roadmap branch, standard labels and optional wiki.
+- `northstar_status` / `status` — Inspect repo, Wiki/Discussions readiness, `ruleset` protection state for `refs/heads/northstar-roadmap`, discovered harnesses (`harness-discovery@1`), messaging transport (`agent-messaging@1`), invocation targets (`agent-invocation@0.1`), and current North Star scorecard.
+- `northstar_init` / `init` — Set up the roadmap branch, standard labels, Discussions (`enable_discussions`, default `true`), `northstar-roadmap-protection` branch ruleset (`protect_roadmap_branch`, default `true`), and optional wiki.
 - `northstar_reconcile` / `reconcile` — Reconcile the roadmap branch with the wiki while preserving human edits.
 - `northstar_harvest` / `harvest` — Build the full Reality Dossier (Wiki + git commits + PRs + Releases + Issues/human pins + Milestones + Discussions + Projects v2).
-- `northstar_validate` / `validate` — Verify schema, unique `rm-NNN` IDs, acyclic DAG, critical path, and `dlp-sanitizer@0.1` / built-in public secret/path hygiene.
+- `northstar_validate` / `validate` — Verify schema, unique `rm-NNN` IDs, acyclic DAG, critical path, and `dlp-sanitizer@0.1` / built-in public secret/path hygiene (pinpointing step ID, field name, and matched local path snippet).
 - `northstar_render` / `render` — Deterministically render all wiki pages and Mermaid diagrams from a registry.
 - `northstar_merge` — Merge tri-agent Round 1/Round 2 proposals & votes while honoring `human_pin: true`.
 - `northstar_step_upsert` — Directly pin, add, or update a single roadmap step.
-- `northstar_sync` / `sync` — Publish validated changes across GitHub Wiki, Labels, Milestones, Issues, Discussions, and Projects v2.
+- `northstar_sync` / `sync` — Publish validated changes (from inline `registry`, `registry_markdown`, or local `registry_path` / `--file`) across GitHub Wiki, Labels, Milestones, Issues, Discussions, and Projects v2.
 - `northstar_swarm_statement` / `swarm-statement` — Generate prompts. With authorized model usage, `execute: true` runs a read-only hybrid review. CLI `--execute` only previews. For verified publication use the returned MCP `reviewId` as `review_id` in the same session.
 - `northstar_webhook_route` / `webhook-route` — Route incoming GitHub Webhooks through the EIP Content-Based Router (HMAC-SHA256, deduplication, anti-loop filter, multi-target dispatches).
